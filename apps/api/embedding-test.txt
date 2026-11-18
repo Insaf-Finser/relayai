@@ -1,0 +1,4 @@
+RelayAI support knowledge base.
+Customers can create support tickets.
+Agents can review tickets and generate AI summaries.
+Agents must review suggested replies before sending them.

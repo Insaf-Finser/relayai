@@ -9,6 +9,7 @@ import { UsersModule } from './users/users.module.js';
 import { ConversationsModule } from './conversations/conversations.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { AiModule } from './ai/ai.module.js';
+import { KnowledgeBaseModule } from './knowledge-base/knowledge-base.module.js';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { AiModule } from './ai/ai.module.js';
     ConversationsModule,
     AuthModule,
     AiModule,
+    KnowledgeBaseModule,
   ],
   controllers: [AppController],
   providers: [AppService],

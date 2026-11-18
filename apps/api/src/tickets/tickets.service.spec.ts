@@ -13,6 +13,7 @@ import {
 } from "@nestjs/common";
 import { TicketsService } from "./tickets.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { AiService } from "../ai/ai.service.js";
 
 describe("TicketsService", () => {
   const prisma = {
@@ -21,6 +22,13 @@ describe("TicketsService", () => {
       findMany: vi.fn(),
       findUnique: vi.fn(),
     },
+  };
+
+  const aiService = {
+    summarizeTicket: vi.fn(),
+    suggestReply: vi.fn(),
+    generateEmbedding: vi.fn(),
+    generateKnowledgeAnswer: vi.fn(),
   };
 
   let service: TicketsService;
@@ -37,6 +45,7 @@ describe("TicketsService", () => {
       providers: [
         TicketsService,
         { provide: PrismaService, useValue: prisma },
+        { provide: AiService, useValue: aiService },
       ],
     }).compile();
 

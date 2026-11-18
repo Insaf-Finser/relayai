@@ -7,10 +7,12 @@ generator client {
   provider     = "prisma-client"
   output       = "../src/generated/prisma"
   moduleFormat = "cjs"
+  previewFeatures = ["postgresqlExtensions"]
 }
 
 datasource db {
   provider = "postgresql"
+  extensions = [vector]
 }
 
 model SystemCheck {
@@ -60,6 +62,8 @@ model User {
   role          UserRole @default(CUSTOMER)
   createdAt     DateTime @default(now())
   tickets       Ticket[] @relation("TicketCustomer")
+
+  uploadedKnowledgeDocuments KnowledgeDocument[] @relation("KnowledgeDocumentUploader")
 
   customerConversations  Conversation[] @relation("ConversationCustomer")
   assignedConversations  Conversation[] @relation("ConversationAssignee")
@@ -113,4 +117,38 @@ model MessageRead {
 
   @@unique([messageId, userId])
   @@index([userId, readAt])
+}
+
+model KnowledgeDocument {
+  id           String   @id @default(cuid())
+  title        String
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  extractedText String  @db.Text
+  chunks KnowledgeChunk[]
+
+  uploadedById String
+  uploadedBy   User     @relation("KnowledgeDocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([uploadedById, createdAt])
+}
+
+model KnowledgeChunk {
+  id          String   @id @default(cuid())
+  documentId  String
+  document    KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  chunkIndex  Int
+  content     String   @db.Text
+  charCount   Int
+  embedding   Unsupported("vector(768)")?
+
+  createdAt   DateTime @default(now())
+
+  @@unique([documentId, chunkIndex])
+  @@index([documentId])
 }
