@@ -8,5 +8,6 @@ import { KnowledgeBaseService } from './knowledge-base.service.js';
   imports: [PrismaModule, AiModule],
   controllers: [KnowledgeBaseController],
   providers: [KnowledgeBaseService],
+  exports: [KnowledgeBaseService],
 })
 export class KnowledgeBaseModule {}

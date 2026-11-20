@@ -1,5 +1,4 @@
-
-const API_URL =
+﻿const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 
 type ApiOptions = Omit<RequestInit, "body"> & {
@@ -14,9 +13,15 @@ export async function api<T>(
   const { token, body, headers: customHeaders, ...rest } = options;
 
   const headers = new Headers(customHeaders);
+  let requestBody: BodyInit | undefined;
 
-  if (body !== undefined) {
+  if (body instanceof FormData) {
+    // The browser supplies the multipart boundary automatically.
+    headers.delete("Content-Type");
+    requestBody = body;
+  } else if (body !== undefined) {
     headers.set("Content-Type", "application/json");
+    requestBody = JSON.stringify(body);
   }
 
   if (token) {
@@ -26,7 +31,7 @@ export async function api<T>(
   const response = await fetch(`${API_URL}/api${path}`, {
     ...rest,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: requestBody,
   });
 
   if (!response.ok) {

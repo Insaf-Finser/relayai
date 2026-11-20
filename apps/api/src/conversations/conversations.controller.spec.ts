@@ -13,6 +13,8 @@ describe("ConversationsController", () => {
     findUnassigned: vi.fn(),
     claimConversation: vi.fn(),
     requestReopen: vi.fn(),
+    rejectConversation: vi.fn(),
+    summarizeConversation: vi.fn(),
   };
 
   let controller: ConversationsController;
@@ -35,7 +37,10 @@ describe("ConversationsController", () => {
   });
 
   it("creates a conversation using the authenticated customer's identity", async () => {
-    const dto = { subject: "Cannot access my account" };
+    const dto = {
+      subject: "Cannot access my account",
+      description: "I cannot sign in after resetting my password.",
+    };
     service.create.mockResolvedValue({ id: "conversation-1" });
 
     await controller.create(dto, request);
@@ -67,6 +72,26 @@ describe("ConversationsController", () => {
       "conversation-1",
       "customer-1",
       "CUSTOMER",
+    );
+  });
+
+  it("generates a conversation summary using the authenticated staff identity", async () => {
+    const agentRequest = {
+      user: { userId: "agent-1", role: "AGENT" },
+    } as AuthenticatedRequest;
+
+    service.summarizeConversation.mockResolvedValue(
+      "The customer cannot access their account.",
+    );
+
+    await expect(
+      controller.summarizeConversation("conversation-1", agentRequest),
+    ).resolves.toBe("The customer cannot access their account.");
+
+    expect(service.summarizeConversation).toHaveBeenCalledWith(
+      "conversation-1",
+      "agent-1",
+      "AGENT",
     );
   });
 
@@ -129,6 +154,34 @@ describe("ConversationsController", () => {
       "customer-1",
       "CUSTOMER",
       dto,
+    );
+  });
+
+  it("rejects a conversation using the authenticated administrator's identity", async () => {
+    const adminRequest = {
+      user: { userId: "admin-1", role: "ADMIN" },
+    } as AuthenticatedRequest;
+
+    const dto = {
+      reason: "This request does not represent a valid support issue.",
+    };
+
+    service.rejectConversation.mockResolvedValue({
+      id: "conversation-1",
+      status: "REJECTED",
+    });
+
+    await controller.rejectConversation(
+      "conversation-1",
+      dto,
+      adminRequest,
+    );
+
+    expect(service.rejectConversation).toHaveBeenCalledWith(
+      "conversation-1",
+      "admin-1",
+      "ADMIN",
+      dto.reason,
     );
   });
 });

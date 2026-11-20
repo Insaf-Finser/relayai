@@ -535,6 +535,15 @@ async function handleGenerateReply(ticketId: string) {
             )}
           </div>
 
+          {(isAgent || isAdmin) && (
+            <Link
+              href="/knowledge-base"
+              className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
+            >
+              Knowledge Base
+            </Link>
+          )}
+
           <button
             type="button"
             onClick={handleLogout}

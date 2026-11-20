@@ -17,6 +17,7 @@ import { CreateMessageDto } from "./dto/create-message.dto.js";
 import { UpdateConversationStatusDto } from "./dto/update-conversation-status.dto.js";
 import { AssignConversationDto } from "./dto/assign-conversation.dto.js";
 import { ReopenRequestDto } from "./dto/reopen-request.dto.js";
+import { RejectConversationDto } from "./dto/reject-conversation.dto.js";
 
 @UseGuards(JwtAuthGuard)
 @Controller("conversations")
@@ -67,6 +68,18 @@ export class ConversationsController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.conversationsService.findOne(
+      id,
+      req.user.userId,
+      req.user.role,
+    );
+  }
+
+  @Post(":id/summary")
+  summarizeConversation(
+    @Param("id") id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.conversationsService.summarizeConversation(
       id,
       req.user.userId,
       req.user.role,
@@ -152,6 +165,20 @@ export class ConversationsController {
       req.user.userId,
       req.user.role,
       dto,
+    );
+  }
+
+  @Patch(":id/reject")
+  rejectConversation(
+    @Param("id") id: string,
+    @Body() dto: RejectConversationDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.conversationsService.rejectConversation(
+      id,
+      req.user.userId,
+      req.user.role,
+      dto.reason,
     );
   }
 }

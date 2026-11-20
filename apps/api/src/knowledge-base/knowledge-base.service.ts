@@ -61,6 +61,18 @@ export class KnowledgeBaseService {
     `;
   }
 
+  async retrieveRelevantContext(query: string) {
+    const cleanedQuery = query.trim();
+
+    if (!cleanedQuery) {
+      return [];
+    }
+
+    const embedding = await this.aiService.generateEmbedding(cleanedQuery);
+
+    return this.findSimilarChunks(embedding);
+  }
+
   async findAll(role: string) {
     this.checkStaffRole(role);
 

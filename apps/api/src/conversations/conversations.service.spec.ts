@@ -16,6 +16,7 @@ import {
 import { ConversationsService } from "./conversations.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { ConversationsGateway } from "./conversations.gateway.js";
+import { AiService } from "../ai/ai.service.js";
 
 describe("ConversationsService", () => {
   let service: ConversationsService;
@@ -41,6 +42,9 @@ describe("ConversationsService", () => {
       findUnique: ReturnType<typeof vi.fn>;
       findUniqueOrThrow: ReturnType<typeof vi.fn>;
     };
+  };
+  let aiService: {
+    summarizeTicket: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(async () => {
@@ -72,6 +76,10 @@ describe("ConversationsService", () => {
       ),
     };
 
+    aiService = {
+      summarizeTicket: vi.fn(),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ConversationsService,
@@ -80,6 +88,7 @@ describe("ConversationsService", () => {
           provide: ConversationsGateway,
           useValue: { emitNewMessage: vi.fn() },
         },
+        { provide: AiService, useValue: aiService },
       ],
     }).compile();
 
@@ -408,6 +417,186 @@ describe("ConversationsService", () => {
     });
   });
 
+    describe("rejectConversation", () => {
+    const openConversation = {
+      id: "conversation-1",
+      status: "OPEN",
+      assignedAgentId: null,
+    };
+
+    const reason = "This request is unrelated to customer support.";
+
+    it("allows an administrator to reject an open conversation with a reason", async () => {
+      const rejected = {
+        ...openConversation,
+        status: "REJECTED",
+        rejectionReason: reason,
+        rejectedById: "admin-1",
+        rejectedAt: expect.any(Date),
+      };
+
+      prisma.conversation.findUnique
+        .mockResolvedValueOnce(openConversation)
+        .mockResolvedValueOnce(rejected);
+
+      prisma.conversation.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(
+        service.rejectConversation(
+          "conversation-1",
+          "admin-1",
+          "ADMIN",
+          reason,
+        ),
+      ).resolves.toEqual(rejected);
+
+      expect(prisma.conversation.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "conversation-1",
+          status: "OPEN",
+        },
+        data: {
+          status: "REJECTED",
+          rejectionReason: reason,
+          rejectedById: "admin-1",
+          rejectedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it("allows an administrator to reject an in-progress conversation", async () => {
+      prisma.conversation.findUnique
+        .mockResolvedValueOnce({
+          ...openConversation,
+          status: "IN_PROGRESS",
+          assignedAgentId: "agent-1",
+        })
+        .mockResolvedValueOnce({ id: "conversation-1", status: "REJECTED" });
+
+      prisma.conversation.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.rejectConversation(
+        "conversation-1",
+        "admin-1",
+        "ADMIN",
+        reason,
+      );
+
+      expect(prisma.conversation.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "conversation-1",
+          status: "IN_PROGRESS",
+        },
+        data: expect.objectContaining({
+          status: "REJECTED",
+          rejectionReason: reason,
+          rejectedById: "admin-1",
+        }),
+      });
+    });
+
+    it("prevents customers and agents from rejecting conversations", async () => {
+      await expect(
+        service.rejectConversation(
+          "conversation-1",
+          "customer-1",
+          "CUSTOMER",
+          reason,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      await expect(
+        service.rejectConversation(
+          "conversation-1",
+          "agent-1",
+          "AGENT",
+          reason,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(prisma.conversation.findUnique).not.toHaveBeenCalled();
+      expect(prisma.conversation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("returns not found for a nonexistent conversation", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.rejectConversation(
+          "missing-conversation",
+          "admin-1",
+          "ADMIN",
+          reason,
+        ),
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect(prisma.conversation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects conversations that are already resolved", async () => {
+      prisma.conversation.findUnique.mockResolvedValue({
+        ...openConversation,
+        status: "RESOLVED",
+      });
+
+      await expect(
+        service.rejectConversation(
+          "conversation-1",
+          "admin-1",
+          "ADMIN",
+          reason,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(prisma.conversation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects conversations that are already rejected", async () => {
+      prisma.conversation.findUnique.mockResolvedValue({
+        ...openConversation,
+        status: "REJECTED",
+      });
+
+      await expect(
+        service.rejectConversation(
+          "conversation-1",
+          "admin-1",
+          "ADMIN",
+          reason,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(prisma.conversation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects an empty reason", async () => {
+      await expect(
+        service.rejectConversation(
+          "conversation-1",
+          "admin-1",
+          "ADMIN",
+          "   ",
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(prisma.conversation.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("rejects a concurrent status change", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(openConversation);
+      prisma.conversation.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.rejectConversation(
+          "conversation-1",
+          "admin-1",
+          "ADMIN",
+          reason,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+
     describe("assignConversation", () => {
     const openConversation = {
       id: "conversation-1",
@@ -510,6 +699,24 @@ describe("ConversationsService", () => {
       expect(tx.conversation.updateMany).not.toHaveBeenCalled();
     });
 
+    it("rejects assignment of rejected conversations", async () => {
+      tx.$queryRaw.mockResolvedValue([{ id: "agent-1" }]);
+      tx.conversation.findUnique.mockResolvedValue({
+        ...openConversation,
+        status: "REJECTED",
+      });
+
+      await expect(
+        service.assignConversation(
+          "conversation-1",
+          "agent-1",
+          "ADMIN",
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(tx.conversation.updateMany).not.toHaveBeenCalled();
+    });
+
     it("rejects assigning a conversation to its existing agent", async () => {
       tx.$queryRaw.mockResolvedValue([{ id: "agent-1" }]);
       tx.conversation.findUnique.mockResolvedValue({
@@ -544,6 +751,356 @@ describe("ConversationsService", () => {
       ).rejects.toBeInstanceOf(ConflictException);
     });
   });
+
+  describe("summarizeConversation", () => {
+    const conversation = {
+      id: "conversation-1",
+      subject: "Cannot access my account",
+      description: "I cannot sign in after resetting my password.",
+      status: "OPEN",
+      customerId: "customer-1",
+      assignedAgentId: null,
+      messages: [
+        {
+          content: "I already tried resetting it twice.",
+          sender: {
+            name: "Customer One",
+            role: "CUSTOMER",
+          },
+        },
+        {
+          content: "What error do you see?",
+          sender: {
+            name: "Agent One",
+            role: "AGENT",
+          },
+        },
+      ],
+    };
+
+    it("allows an admin to summarize an unclaimed conversation", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(conversation);
+      aiService.summarizeTicket.mockResolvedValue(
+        "The customer cannot access their account after resetting the password.",
+      );
+
+      await expect(
+        service.summarizeConversation(
+          "conversation-1",
+          "admin-1",
+          "ADMIN",
+        ),
+      ).resolves.toBe(
+        "The customer cannot access their account after resetting the password.",
+      );
+
+      expect(aiService.summarizeTicket).toHaveBeenCalledWith(
+        conversation.subject,
+        expect.stringContaining(conversation.description),
+      );
+
+      expect(aiService.summarizeTicket).toHaveBeenCalledWith(
+        conversation.subject,
+        expect.stringContaining(
+          "CUSTOMER (Customer One): I already tried resetting it twice.",
+        ),
+      );
+
+      expect(aiService.summarizeTicket).toHaveBeenCalledWith(
+        conversation.subject,
+        expect.stringContaining(
+          "AGENT (Agent One): What error do you see?",
+        ),
+      );
+    });
+
+    it("allows an admin to summarize an unclaimed conversation with no messages", async () => {
+      prisma.conversation.findUnique.mockResolvedValue({
+        ...conversation,
+        messages: [],
+      });
+
+      aiService.summarizeTicket.mockResolvedValue(
+        "The customer cannot sign in after resetting their password.",
+      );
+
+      await service.summarizeConversation(
+        "conversation-1",
+        "admin-1",
+        "ADMIN",
+      );
+
+      expect(aiService.summarizeTicket).toHaveBeenCalledWith(
+        conversation.subject,
+        expect.stringContaining("No messages have been exchanged yet."),
+      );
+    });
+
+    it("allows the assigned agent to summarize a conversation", async () => {
+      prisma.conversation.findUnique.mockResolvedValue({
+        ...conversation,
+        status: "IN_PROGRESS",
+        assignedAgentId: "agent-1",
+      });
+
+      aiService.summarizeTicket.mockResolvedValue("Summary");
+
+      await expect(
+        service.summarizeConversation(
+          "conversation-1",
+          "agent-1",
+          "AGENT",
+        ),
+      ).resolves.toBe("Summary");
+    });
+
+    it("rejects an agent who is not assigned to the conversation", async () => {
+      prisma.conversation.findUnique.mockResolvedValue({
+        ...conversation,
+        status: "IN_PROGRESS",
+        assignedAgentId: "another-agent",
+      });
+
+      await expect(
+        service.summarizeConversation(
+          "conversation-1",
+          "agent-1",
+          "AGENT",
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(aiService.summarizeTicket).not.toHaveBeenCalled();
+    });
+
+    it("rejects customers from generating summaries", async () => {
+      await expect(
+        service.summarizeConversation(
+          "conversation-1",
+          "customer-1",
+          "CUSTOMER",
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(prisma.conversation.findUnique).not.toHaveBeenCalled();
+      expect(aiService.summarizeTicket).not.toHaveBeenCalled();
+    });
+
+    it("throws NotFoundException when the conversation does not exist", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.summarizeConversation(
+          "missing-conversation",
+          "admin-1",
+          "ADMIN",
+        ),
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect(aiService.summarizeTicket).not.toHaveBeenCalled();
+    });
+
+    it("rejects summaries for resolved conversations", async () => {
+      prisma.conversation.findUnique.mockResolvedValue({
+        ...conversation,
+        status: "RESOLVED",
+      });
+
+      await expect(
+        service.summarizeConversation(
+          "conversation-1",
+          "admin-1",
+          "ADMIN",
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(aiService.summarizeTicket).not.toHaveBeenCalled();
+    });
+
+    it("rejects summaries for rejected conversations", async () => {
+      prisma.conversation.findUnique.mockResolvedValue({
+        ...conversation,
+        status: "REJECTED",
+      });
+
+      await expect(
+        service.summarizeConversation(
+          "conversation-1",
+          "admin-1",
+          "ADMIN",
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(aiService.summarizeTicket).not.toHaveBeenCalled();
+    });
+
+    it("propagates errors from the AI service", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(conversation);
+      aiService.summarizeTicket.mockRejectedValue(
+        new Error("AI service unavailable"),
+      );
+
+      await expect(
+        service.summarizeConversation(
+          "conversation-1",
+          "admin-1",
+          "ADMIN",
+        ),
+      ).rejects.toThrow("AI service unavailable");
+    });
+  });
+
+  describe("createMessage", () => {
+    const dto = {
+      content: "I need help with my account.",
+    };
+
+    const inProgressConversation = {
+      id: "conversation-1",
+      customerId: "customer-1",
+      assignedAgentId: "agent-1",
+      status: "IN_PROGRESS",
+    };
+
+    it("allows the conversation owner to send a message", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(
+        inProgressConversation,
+      );
+
+      const message = {
+        id: "message-1",
+        content: dto.content,
+        conversationId: "conversation-1",
+        senderId: "customer-1",
+      };
+
+      prisma.message.create.mockResolvedValue(message);
+
+      await expect(
+        service.createMessage(
+          "conversation-1",
+          dto,
+          "customer-1",
+          "CUSTOMER",
+        ),
+      ).resolves.toEqual(message);
+
+      expect(prisma.message.create).toHaveBeenCalled();
+    });
+
+    it("allows the assigned agent to send a message", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(
+        inProgressConversation,
+      );
+
+      const message = {
+        id: "message-2",
+        content: dto.content,
+        conversationId: "conversation-1",
+        senderId: "agent-1",
+      };
+
+      prisma.message.create.mockResolvedValue(message);
+
+      await expect(
+        service.createMessage(
+          "conversation-1",
+          dto,
+          "agent-1",
+          "AGENT",
+        ),
+      ).resolves.toEqual(message);
+
+      expect(prisma.message.create).toHaveBeenCalled();
+    });
+
+    it("rejects another customer", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(
+        inProgressConversation,
+      );
+
+      await expect(
+        service.createMessage(
+          "conversation-1",
+          dto,
+          "customer-2",
+          "CUSTOMER",
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(prisma.message.create).not.toHaveBeenCalled();
+    });
+
+    it("rejects an unassigned agent", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(
+        inProgressConversation,
+      );
+
+      await expect(
+        service.createMessage(
+          "conversation-1",
+          dto,
+          "agent-2",
+          "AGENT",
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(prisma.message.create).not.toHaveBeenCalled();
+    });
+
+    it("rejects administrators from sending messages", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(
+        inProgressConversation,
+      );
+
+      await expect(
+        service.createMessage(
+          "conversation-1",
+          dto,
+          "admin-1",
+          "ADMIN",
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(prisma.message.create).not.toHaveBeenCalled();
+    });
+
+    it.each(["OPEN", "RESOLVED", "REJECTED"])(
+      "rejects messages when the conversation is %s",
+      async (status) => {
+        prisma.conversation.findUnique.mockResolvedValue({
+          ...inProgressConversation,
+          status,
+        });
+
+        await expect(
+          service.createMessage(
+            "conversation-1",
+            dto,
+            "customer-1",
+            "CUSTOMER",
+          ),
+        ).rejects.toBeInstanceOf(ConflictException);
+
+        expect(prisma.message.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it("returns not found for a missing conversation", async () => {
+      prisma.conversation.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.createMessage(
+          "missing-conversation",
+          dto,
+          "customer-1",
+          "CUSTOMER",
+        ),
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect(prisma.message.create).not.toHaveBeenCalled();
+    });
+  });
+
   describe("requestReopen", () => {
   const resolvedConversation = {
     id: "conversation-1",

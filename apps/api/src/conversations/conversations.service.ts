@@ -12,12 +12,14 @@ import { CreateMessageDto } from "./dto/create-message.dto.js";
 import { ConversationsGateway } from "./conversations.gateway.js";
 import { AssignConversationDto } from "./dto/assign-conversation.dto.js";
 import { ReopenRequestDto } from "./dto/reopen-request.dto.js";
+import { AiService } from "../ai/ai.service.js";
 
 @Injectable()
 export class ConversationsService {
     constructor(
     private readonly prisma: PrismaService,
     private readonly gateway: ConversationsGateway,
+    private readonly aiService: AiService,
     ) {}
 
     async create(
@@ -34,6 +36,7 @@ export class ConversationsService {
         return this.prisma.conversation.create({
             data: {
             subject: dto.subject,
+            description: dto.description,
             customerId: userId,
             },
             include: {
@@ -109,6 +112,75 @@ export class ConversationsService {
         return conversation;
     }
 
+    async summarizeConversation(
+        conversationId: string,
+        userId: string,
+        role: string,
+    ): Promise<string> {
+        if (role !== "ADMIN" && role !== "AGENT") {
+            throw new ForbiddenException(
+            "Only support staff can generate conversation summaries",
+            );
+        }
+
+        const conversation = await this.prisma.conversation.findUnique({
+            where: { id: conversationId },
+            include: {
+            messages: {
+                orderBy: { createdAt: "asc" },
+                include: {
+                sender: {
+                    select: {
+                    name: true,
+                    role: true,
+                    },
+                },
+                },
+            },
+            },
+        });
+
+        if (!conversation) {
+            throw new NotFoundException("Conversation not found");
+        }
+
+        if (
+            role === "AGENT" &&
+            conversation.assignedAgentId !== userId
+        ) {
+            throw new ForbiddenException(
+            "Only the assigned agent can summarize this conversation",
+            );
+        }
+
+        if (
+            conversation.status !== "OPEN" &&
+            conversation.status !== "IN_PROGRESS"
+        ) {
+            throw new ConflictException(
+            "Only open or in-progress conversations can be summarized",
+            );
+        }
+
+        const messageHistory = conversation.messages
+            .map(
+            (message) =>
+                `${message.sender.role} (${message.sender.name}): ${message.content}`,
+            )
+            .join("\n");
+
+        const context = [
+            `Original customer request: ${conversation.description}`,
+            messageHistory
+            ? `Conversation history:\n${messageHistory}`
+            : "No messages have been exchanged yet.",
+        ].join("\n\n");
+
+        return this.aiService.summarizeTicket(
+            conversation.subject,
+            context,
+        );
+    }
   
     async createMessage(
     conversationId: string,
@@ -131,20 +203,21 @@ export class ConversationsService {
         }
 
         const allowed =
-            role === "ADMIN" ||
-            conversation.customerId === senderId ||
-            conversation.assignedAgentId === senderId;
+            (role === "CUSTOMER" &&
+            conversation.customerId === senderId) ||
+            (role === "AGENT" &&
+            conversation.assignedAgentId === senderId);
 
         if (!allowed) {
-            throw new ForbiddenException(
+        throw new ForbiddenException(
             "You cannot send messages in this conversation",
-            );
+        );
         }
 
-        if (conversation.status === "RESOLVED") {
-            throw new ConflictException(
-                "This conversation is resolved. Reopen it before sending new messages.",
-            );
+        if (conversation.status !== "IN_PROGRESS") {
+        throw new ConflictException(
+            "Messages can only be sent while a conversation is in progress.",
+        );
         }
 
         const message = await this.prisma.message.create({
@@ -570,6 +643,77 @@ export class ConversationsService {
         });
     }
 
+    async rejectConversation(
+        conversationId: string,
+        adminId: string,
+        role: string,
+        reason: string,
+    ) {
+        if (role !== "ADMIN") {
+        throw new ForbiddenException(
+            "Only administrators can reject conversations",
+        );
+        }
+
+        const cleanedReason = reason?.trim();
+
+        if (!cleanedReason) {
+        throw new BadRequestException(
+            "A rejection reason is required",
+        );
+        }
+
+        if (cleanedReason.length > 1000) {
+        throw new BadRequestException(
+            "Rejection reason cannot exceed 1000 characters",
+        );
+        }
+
+        const conversation = await this.prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: {
+            id: true,
+            status: true,
+        },
+        });
+
+        if (!conversation) {
+        throw new NotFoundException("Conversation not found");
+        }
+
+        if (
+        conversation.status !== "OPEN" &&
+        conversation.status !== "IN_PROGRESS"
+        ) {
+        throw new ConflictException(
+            "Only open or in-progress conversations can be rejected",
+        );
+        }
+
+        const result = await this.prisma.conversation.updateMany({
+        where: {
+            id: conversationId,
+            status: conversation.status,
+        },
+        data: {
+            status: "REJECTED",
+            rejectionReason: cleanedReason,
+            rejectedById: adminId,
+            rejectedAt: new Date(),
+        },
+        });
+
+        if (result.count === 0) {
+        throw new ConflictException(
+            "Conversation status changed. Please refresh and try again.",
+        );
+        }
+
+        return this.prisma.conversation.findUnique({
+        where: { id: conversationId },
+        });
+    }
+
     async assignConversation(
         conversationId: string,
         agentId: string,
@@ -608,10 +752,13 @@ export class ConversationsService {
             throw new NotFoundException("Conversation not found");
             }
 
-            if (conversation.status === "RESOLVED") {
-            throw new ConflictException(
-                "Resolved conversations cannot be assigned",
-            );
+            if (
+                conversation.status === "RESOLVED" ||
+                conversation.status === "REJECTED"
+            ) {
+                throw new ConflictException(
+                    "Closed conversations cannot be assigned",
+                );
             }
 
             if (conversation.assignedAgentId === agentId) {

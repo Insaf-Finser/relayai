@@ -90,6 +90,7 @@ describe('Conversation claims (PostgreSQL integration)', () => {
     const conversation = await prisma.conversation.create({
       data: {
         subject: `${prefix} ${randomUUID()}`,
+        description: "Integration test conversation description",
         customerId,
         assignedAgentId: options.assignedAgentId ?? null,
         status: options.status ?? 'OPEN',
