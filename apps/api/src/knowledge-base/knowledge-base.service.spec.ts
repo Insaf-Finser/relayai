@@ -73,6 +73,25 @@ describe('KnowledgeBaseService', () => {
       expect(result).toEqual(chunks);
     });
 
+    it('should apply the maximum cosine distance threshold', async () => {
+      mockAiService.generateEmbedding.mockResolvedValue(
+        Array(768).fill(0.1),
+      );
+      mockPrisma.$queryRaw.mockResolvedValue([]);
+
+      await service.search('What are the office hours?', 'AGENT');
+
+      const query = mockPrisma.$queryRaw.mock.calls[0];
+
+      expect(query).toBeDefined();
+      expect(query[0].join('?')).toContain(
+        'kc."embedding" <=> ?::vector <= ?',
+      );
+      expect(query.slice(1).filter((value) => value === 0.3)).toHaveLength(2);
+    });
+
+
+
     it('should reject customer access', async () => {
       await expect(
         service.search('How can customers report a problem?', 'CUSTOMER'),

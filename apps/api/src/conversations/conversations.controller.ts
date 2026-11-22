@@ -86,6 +86,33 @@ export class ConversationsController {
     );
   }
 
+
+  @Post(":id/first-reply")
+  generateFirstReply(
+    @Param("id") id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.conversationsService.generateFirstReply(
+      id,
+      req.user.userId,
+      req.user.role,
+    );
+  }
+
+
+  @Post(":id/suggest-replies")
+  generateReplySuggestions(
+    @Param("id") id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.conversationsService.generateReplySuggestions(
+      id,
+      req.user.userId,
+      req.user.role,
+    );
+  }
+
+
   @Post(":id/messages")
   createMessage(
     @Param("id") id: string,

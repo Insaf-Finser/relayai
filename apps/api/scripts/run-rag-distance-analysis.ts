@@ -35,6 +35,7 @@ async function main() {
       const chunks = await knowledgeBase.search(
         testCase.question,
         'AGENT',
+        null,
       );
 
       for (const [rank, chunk] of chunks.entries()) {

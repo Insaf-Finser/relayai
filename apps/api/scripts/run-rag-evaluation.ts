@@ -5,7 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { AiService } from '../src/ai/ai.service.js';
 import { KnowledgeBaseService } from '../src/knowledge-base/knowledge-base.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { evaluationCases } from './rag-evaluation.js';
+import { evaluationCases, isRelevantChunk } from './rag-evaluation.js';
 
 async function main() {
   const config = new ConfigService(process.env);
@@ -51,7 +51,7 @@ async function main() {
 
     console.log('\n=== RelayAI RAG Evaluation ===\n');
 
-    const thresholds = [0.2, 0.25, 0.3, 0.35, 0.4];
+    const thresholds = [0.2, 0.25, 0.3, 0.31, 0.32, 0.35, 0.4];
 
     const thresholdStats = thresholds.map((threshold) => ({
         threshold,
@@ -67,14 +67,19 @@ async function main() {
       const results = await knowledgeBase.search(
         testCase.question,
         'AGENT',
-      );
+        null,
+        );
 
+        const answerResult = await knowledgeBase.ask(
+            testCase.question,
+            'AGENT',
+        );
 
       const isPositive = testCase.expectedDocumentTitles.length > 0;
 
       const relevantResults = results.filter((result) =>
-        testCase.expectedDocumentTitles.includes(result.documentTitle),
-      );
+        isRelevantChunk(result, testCase),
+    );
 
       for (const stats of thresholdStats) {
         const acceptedResults = results.filter(
@@ -82,7 +87,7 @@ async function main() {
         );
 
         const relevantAcceptedResults = acceptedResults.filter((result) =>
-            testCase.expectedDocumentTitles.includes(result.documentTitle),
+            isRelevantChunk(result, testCase),
         );
 
         stats.acceptedChunks += acceptedResults.length;
@@ -108,7 +113,7 @@ async function main() {
 
         if (
           results.length > 0 &&
-          testCase.expectedDocumentTitles.includes(results[0].documentTitle)
+          isRelevantChunk(results[0], testCase)
         ) {
           positiveTop1Hits++;
         }
@@ -131,9 +136,7 @@ async function main() {
       }
 
       results.forEach((result, rank) => {
-        const relevant = testCase.expectedDocumentTitles.includes(
-          result.documentTitle,
-        );
+        const relevant = isRelevantChunk(result, testCase);
 
         console.log(
           `   ${rank + 1}. ${result.documentTitle}` +
@@ -141,6 +144,14 @@ async function main() {
             ` | ${relevant ? 'RELEVANT' : 'NOT RELEVANT'}`,
         );
       });
+
+      console.log(`   Generated answer: ${answerResult.answer}`);
+        console.log(
+        `   Answer sources: ${
+            answerResult.sources.map((source) => source.documentTitle).join(', ') ||
+            'None'
+        }`,
+        );
 
       console.log('');
     }

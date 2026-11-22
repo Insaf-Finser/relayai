@@ -12,7 +12,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth-context";
-import type { ConversationDetail, Message } from "../../../lib/types";
+import type { ConversationDetail, Message, ReplySuggestions } from "../../../lib/types";
 import { useSocket } from "../../../lib/socket-context";
 
 type ConversationClientProps = {
@@ -39,6 +39,8 @@ export default function ConversationClient({
 
   const [conversation, setConversation] =
     useState<ConversationDetail | null>(null);
+  const currentConversationId = conversation?.id;
+  const currentMessageCount = conversation?.messages?.length;
   const [content, setContent] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -61,6 +63,10 @@ export default function ConversationClient({
   const [reopenMessage, setReopenMessage] = useState("");
   const [requestingReopen, setRequestingReopen] = useState(false);
   const [reopenError, setReopenError] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const [replySuggestions, setReplySuggestions] =
+    useState<ReplySuggestions | null>(null);
 
     
     useEffect(() => {
@@ -246,11 +252,10 @@ useEffect(() => {
 
     useEffect(() => {
   const container = messagesContainerRef.current;
-
-  if (!container || !conversation) return;
+  if (!container || !currentConversationId) return;
 
   const isFirstLoad =
-    lastScrolledConversationRef.current !== conversation.id;
+    lastScrolledConversationRef.current !== currentConversationId;
 
   if (isFirstLoad) {
     const frameId = requestAnimationFrame(() => {
@@ -259,7 +264,7 @@ useEffect(() => {
 
       currentContainer.scrollTop = currentContainer.scrollHeight;
 
-      lastScrolledConversationRef.current = conversation.id;
+      lastScrolledConversationRef.current = currentConversationId;
       isNearBottomRef.current = true;
       setHasNewMessages(false);
     });
@@ -277,7 +282,7 @@ useEffect(() => {
   } else {
     setHasNewMessages(true);
   }
-}, [conversation?.id, conversation?.messages?.length]);
+}, [currentConversationId, currentMessageCount]);
 
 const handleMessagesScroll = () => {
   const container = messagesContainerRef.current;
@@ -296,6 +301,71 @@ const handleMessagesScroll = () => {
     setHasNewMessages(false);
   }
 };
+
+  const handleGenerateFirstReply = async () => {
+    if (!conversation) return;
+
+    setAiLoading(true);
+    setAiError("");
+    setReplySuggestions(null);
+
+    try {
+
+      if(!token){
+        throw new Error("No authentication token available.");
+      }
+
+      const draft = await api<string>(
+        `/conversations/${conversation.id}/first-reply`,
+        {
+          method: "POST",
+          token,
+        },
+      );
+
+      setContent(draft);
+    } catch (err) {
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : "Unable to generate the first reply.",
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleGenerateReplySuggestions = async () => {
+    if (!conversation) return;
+
+    setAiLoading(true);
+    setAiError("");
+    setReplySuggestions(null);
+
+    try {
+      if (!token) {
+        throw new Error("No authentication token available.");
+      }
+
+      const suggestions = await api<ReplySuggestions>(
+        `/conversations/${conversation.id}/suggest-replies`,
+        {
+          method: "POST",
+          token,
+        },
+      );
+
+      setReplySuggestions(suggestions);
+    } catch (err) {
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : "Unable to generate reply suggestions.",
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   async function handleSendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -542,6 +612,37 @@ const handleMessagesScroll = () => {
                             </button>
                             </>
                         )}
+
+                        {user.role === "AGENT" &&
+                          conversation.assignedAgentId === user.id &&
+                          conversation.status === "IN_PROGRESS" &&
+                          conversation.messages.length === 0 && (
+                            <button
+                              type="button"
+                              disabled={aiLoading}
+                              onClick={() => void handleGenerateFirstReply()}
+                              className="rounded-lg border border-purple-300 px-3 py-1.5 text-xs font-semibold text-purple-700 hover:bg-purple-50 disabled:opacity-50"
+                            >
+                              {aiLoading ? "Generating..." : "Generate first reply"}
+                            </button>
+                          )
+                        }
+
+                        {user.role === "AGENT" &&
+                          conversation.assignedAgentId === user.id &&
+                          conversation.status === "IN_PROGRESS" &&
+                          conversation.messages.length > 0 &&
+                          conversation.messages[conversation.messages.length - 1].sender.role ===
+                            "CUSTOMER" && (
+                            <button
+                              type="button"
+                              disabled={aiLoading}
+                              onClick={() => void handleGenerateReplySuggestions()}
+                              className="rounded-lg border border-purple-300 px-3 py-1.5 text-xs font-semibold text-purple-700 hover:bg-purple-50 disabled:opacity-50"
+                            >
+                              {aiLoading ? "Generating..." : "Suggest replies"}
+                            </button>
+                          )}
 
                         {conversation.status === "IN_PROGRESS" && (
                             <button
@@ -802,6 +903,49 @@ const handleMessagesScroll = () => {
                     onSubmit={handleSendMessage}
                     className="shrink-0 border-t border-gray-200 bg-white p-4 sm:px-5"
                 >
+
+                  {aiError && (
+                    <p role="alert" className="mb-3 text-sm text-red-700">
+                      {aiError}
+                    </p>
+                  )}
+
+                  {replySuggestions && (
+                    <div className="mb-4 space-y-3 rounded-xl border border-purple-200 bg-purple-50 p-4">
+                      <p className="text-sm font-semibold text-purple-900">
+                        AI reply suggestions
+                      </p>
+
+                      {(
+                        [
+                          ["direct", "Direct reply"],
+                          ["clarifying", "Clarifying reply"],
+                          ["empathetic", "Empathetic reply"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <div
+                          key={key}
+                          className="rounded-lg border border-gray-200 bg-white p-3"
+                        >
+                          <p className="mb-2 text-xs font-semibold text-gray-600">
+                            {label}
+                          </p>
+
+                          <p className="whitespace-pre-wrap text-sm text-gray-800">
+                            {replySuggestions[key]}
+                          </p>
+
+                          <button
+                            type="button"
+                            onClick={() => setContent(replySuggestions[key])}
+                            className="mt-3 text-xs font-semibold text-blue-600 hover:underline"
+                          >
+                            Use this reply
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                     <label
                     htmlFor="message-content"
                     className="mb-2 block text-sm font-medium text-gray-700"

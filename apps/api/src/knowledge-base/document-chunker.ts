@@ -21,11 +21,23 @@ export function chunkText(
     let end = Math.min(start + chunkSize, cleanedText.length);
 
     if (end < cleanedText.length) {
-      const boundary = cleanedText.lastIndexOf(' ', end);
+      const minimumBoundary = start + Math.floor(chunkSize * 0.5);
 
-      if (boundary > start + overlap) {
-        end = boundary;
-        }
+      const paragraphBoundary = cleanedText.lastIndexOf('\n\n', end);
+      const sentenceBoundary = Math.max(
+        cleanedText.lastIndexOf('. ', end),
+        cleanedText.lastIndexOf('! ', end),
+        cleanedText.lastIndexOf('? ', end),
+      );
+      const wordBoundary = cleanedText.lastIndexOf(' ', end);
+
+      if (paragraphBoundary >= minimumBoundary) {
+        end = paragraphBoundary;
+      } else if (sentenceBoundary >= minimumBoundary) {
+        end = sentenceBoundary + 1;
+      } else if (wordBoundary > start) {
+        end = wordBoundary;
+      }
     }
 
     const chunk = cleanedText.slice(start, end).trim();
@@ -38,8 +50,25 @@ export function chunkText(
       break;
     }
 
-    start = end - overlap;
+    const overlapStart = Math.max(start, end - overlap);
 
+    const sentenceBoundaries = [
+      cleanedText.indexOf('. ', overlapStart),
+      cleanedText.indexOf('! ', overlapStart),
+      cleanedText.indexOf('? ', overlapStart),
+    ].filter(
+      (boundary) => boundary >= 0 && boundary + 2 < end,
+    );
+
+    const nextWordBoundary = cleanedText.indexOf(' ', overlapStart);
+
+    if (sentenceBoundaries.length > 0) {
+      start = Math.min(...sentenceBoundaries) + 2;
+    } else if (nextWordBoundary > start && nextWordBoundary < end) {
+      start = nextWordBoundary + 1;
+    } else {
+      start = end;
+    }
     while (start < cleanedText.length && cleanedText[start] === ' ') {
       start++;
     }

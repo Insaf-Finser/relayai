@@ -10,9 +10,9 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { CreateConversationDto } from "./dto/create-conversation.dto.js";
 import { CreateMessageDto } from "./dto/create-message.dto.js";
 import { ConversationsGateway } from "./conversations.gateway.js";
-import { AssignConversationDto } from "./dto/assign-conversation.dto.js";
 import { ReopenRequestDto } from "./dto/reopen-request.dto.js";
 import { AiService } from "../ai/ai.service.js";
+import { KnowledgeBaseService } from "../knowledge-base/knowledge-base.service.js";
 
 @Injectable()
 export class ConversationsService {
@@ -20,6 +20,7 @@ export class ConversationsService {
     private readonly prisma: PrismaService,
     private readonly gateway: ConversationsGateway,
     private readonly aiService: AiService,
+    private readonly knowledgeBaseService: KnowledgeBaseService,
     ) {}
 
     async create(
@@ -179,6 +180,170 @@ export class ConversationsService {
         return this.aiService.summarizeTicket(
             conversation.subject,
             context,
+        );
+    }
+
+    async generateFirstReply(
+        conversationId: string,
+        userId: string,
+        role: string,
+    ): Promise<string> {
+        if (role !== "AGENT") {
+            throw new ForbiddenException(
+                "Only agents can generate the first reply",
+            );
+        }
+
+        const conversation = await this.prisma.conversation.findUnique({
+            where: { id: conversationId },
+            include: {
+                messages: {
+                    orderBy: { createdAt: "asc" },
+                },
+            },
+        });
+
+        if (!conversation) {
+            throw new NotFoundException("Conversation not found");
+        }
+
+        if (conversation.assignedAgentId !== userId) {
+            throw new ForbiddenException(
+                "Only the assigned agent can generate the first reply",
+            );
+        }
+
+        if (conversation.status !== "IN_PROGRESS") {
+            throw new ConflictException(
+                "A first reply can only be generated for an in-progress conversation",
+            );
+        }
+
+        if (conversation.messages.length > 0) {
+            throw new ConflictException(
+                "A first reply can only be generated before any messages are exchanged",
+            );
+        }
+
+        const knowledgeResults =
+            await this.knowledgeBaseService.retrieveRelevantContext(
+                `${conversation.subject}\n${conversation.description}`,
+            );
+
+        const knowledgeContext = knowledgeResults.map((chunk) => ({
+            documentTitle: chunk.documentTitle,
+            content: chunk.content,
+        }));
+
+        return this.aiService.generateConversationFirstReply(
+            conversation.subject,
+            conversation.description,
+            knowledgeContext,
+        );
+    }
+
+    async generateReplySuggestions(
+        conversationId: string,
+        userId: string,
+        role: string,
+    ) {
+        if (role !== "AGENT") {
+            throw new ForbiddenException(
+                "Only agents can generate reply suggestions",
+            );
+        }
+
+        const conversation = await this.prisma.conversation.findUnique({
+            where: { id: conversationId },
+            include: {
+                messages: {
+                    orderBy: { createdAt: "asc" },
+                    include: {
+                        sender: {
+                            select: {
+                                role: true,
+                            },
+                        },
+                    },
+                },
+            },
+        });
+
+        if (!conversation) {
+            throw new NotFoundException("Conversation not found");
+        }
+
+        if (conversation.assignedAgentId !== userId) {
+            throw new ForbiddenException(
+                "Only the assigned agent can generate reply suggestions",
+            );
+        }
+
+        if (conversation.status !== "IN_PROGRESS") {
+            throw new ConflictException(
+                "Reply suggestions can only be generated for in-progress conversations",
+            );
+        }
+
+        const latestMessage =
+            conversation.messages[conversation.messages.length - 1];
+
+        if (!latestMessage || latestMessage.sender.role !== "CUSTOMER") {
+            throw new ConflictException(
+                "Reply suggestions can only be generated after a customer message",
+            );
+        }
+
+        // Build the complete history for an overall conversation summary.
+        const fullHistory = conversation.messages
+            .map(
+                (message) =>
+                    `${message.sender.role}: ${message.content}`,
+            )
+            .join("\n");
+
+        const conversationContext = [
+            `Original customer request: ${conversation.description}`,
+            `Conversation history:\n${fullHistory}`,
+        ].join("\n\n");
+
+        const conversationSummary =
+            await this.aiService.summarizeTicket(
+                conversation.subject,
+                conversationContext,
+            );
+
+        // Keep the most recent 10 messages for immediate context.
+        const recentMessages = conversation.messages.slice(-10).map(
+            (message) => ({
+                senderRole: message.sender.role as
+                    | "CUSTOMER"
+                    | "AGENT"
+                    | "ADMIN",
+                content: message.content,
+            }),
+        );
+
+        const knowledgeResults =
+            await this.knowledgeBaseService.retrieveRelevantContext(
+                [
+                    conversation.subject,
+                    conversation.description,
+                    latestMessage.content,
+                ].join("\n"),
+            );
+
+        const knowledgeContext = knowledgeResults.map((chunk) => ({
+            documentTitle: chunk.documentTitle,
+            content: chunk.content,
+        }));
+
+        return this.aiService.generateConversationSuggestions(
+            conversation.subject,
+            conversation.description,
+            conversationSummary,
+            recentMessages,
+            knowledgeContext,
         );
     }
   

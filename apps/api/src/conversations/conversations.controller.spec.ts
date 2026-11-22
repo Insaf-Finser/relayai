@@ -15,6 +15,8 @@ describe("ConversationsController", () => {
     requestReopen: vi.fn(),
     rejectConversation: vi.fn(),
     summarizeConversation: vi.fn(),
+    generateFirstReply: vi.fn(),
+    generateReplySuggestions: vi.fn(),
   };
 
   let controller: ConversationsController;
@@ -94,6 +96,57 @@ describe("ConversationsController", () => {
       "AGENT",
     );
   });
+
+
+  it("generates a first reply using the authenticated agent's identity", async () => {
+    const agentRequest = {
+      user: { userId: "agent-1", role: "AGENT" },
+    } as AuthenticatedRequest;
+
+    service.generateFirstReply.mockResolvedValue(
+      "Thank you for contacting support. I can help investigate this.",
+    );
+
+    await expect(
+      controller.generateFirstReply("conversation-1", agentRequest),
+    ).resolves.toBe(
+      "Thank you for contacting support. I can help investigate this.",
+    );
+
+    expect(service.generateFirstReply).toHaveBeenCalledWith(
+      "conversation-1",
+      "agent-1",
+      "AGENT",
+    );
+  });
+
+  it("generates reply suggestions using the authenticated agent's identity", async () => {
+    const agentRequest = {
+      user: { userId: "agent-1", role: "AGENT" },
+    } as AuthenticatedRequest;
+
+    const suggestions = {
+      direct: "I can help investigate your login issue.",
+      clarifying: "Are you seeing an error when signing in?",
+      empathetic: "I understand how frustrating this must be.",
+    };
+
+    service.generateReplySuggestions.mockResolvedValue(suggestions);
+
+    await expect(
+      controller.generateReplySuggestions(
+        "conversation-1",
+        agentRequest,
+      ),
+    ).resolves.toEqual(suggestions);
+
+    expect(service.generateReplySuggestions).toHaveBeenCalledWith(
+      "conversation-1",
+      "agent-1",
+      "AGENT",
+    );
+  });
+
 
   it("creates a message without accepting a client-supplied sender identity", async () => {
     const dto = { content: "I need help" };

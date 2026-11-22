@@ -29,11 +29,14 @@ export class KnowledgeBaseService {
     }
   }
 
-  private async findSimilarChunks(embedding: number[]) {
+  private async findSimilarChunks(
+    embedding: number[],
+    maxDistance: number | null=0.3,
+  ) {
     const vector = `[${embedding.join(',')}]`;
     const limit = 5;
 
-    return this.prisma.$queryRaw<
+        return this.prisma.$queryRaw<
       {
         id: string;
         content: string;
@@ -56,6 +59,10 @@ export class KnowledgeBaseService {
       INNER JOIN "KnowledgeDocument" kd
         ON kd."id" = kc."documentId"
       WHERE kc."embedding" IS NOT NULL
+        AND (
+          ${maxDistance}::float IS NULL
+          OR kc."embedding" <=> ${vector}::vector <= ${maxDistance}
+        )
       ORDER BY kc."embedding" <=> ${vector}::vector ASC
       LIMIT ${limit}
     `;
@@ -244,7 +251,11 @@ export class KnowledgeBaseService {
   }
 
 
-  async search(query: string, role: string) {
+  async search(
+    query: string,
+    role: string,
+    maxDistance: number | null = 0.3,
+  ) {
     this.checkStaffRole(role);
 
     const cleanedQuery = query?.trim();
@@ -263,7 +274,7 @@ export class KnowledgeBaseService {
     const embedding =
       await this.aiService.generateEmbedding(cleanedQuery);
 
-    return this.findSimilarChunks(embedding);
+    return this.findSimilarChunks(embedding, maxDistance);
   }
 
 

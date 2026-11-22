@@ -45,3 +45,9 @@ export type ConversationDetail = Conversation & {
     email?: string;
   } | null;
 };
+
+export type ReplySuggestions = {
+  direct: string;
+  clarifying: string;
+  empathetic: string;
+};

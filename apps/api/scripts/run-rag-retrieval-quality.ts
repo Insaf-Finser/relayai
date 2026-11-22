@@ -21,11 +21,12 @@ const cases = [
   multiFactCase,
 ];
 
-const strategies = [
-  { name: 'Top 1', count: 1 },
-  { name: 'Top 2', count: 2 },
-  { name: 'Top 5', count: 5 },
-];
+const thresholds = [0.25, 0.3, 0.32, 0.35, 0.4];
+
+const strategies = thresholds.map((threshold) => ({
+  name: `Threshold ${threshold.toFixed(2)}`,
+  maxDistance: threshold,
+}));
 
 type StrategyResult = {
   positiveCases: number;
@@ -72,10 +73,12 @@ async function main() {
       const chunks = await knowledgeBase.search(
         testCase.question,
         'AGENT',
+        null,
       );
-
       for (const strategy of strategies) {
-        const selectedChunks = chunks.slice(0, strategy.count);
+        const selectedChunks = chunks.filter(
+          (chunk) => chunk.distance <= strategy.maxDistance,
+        );
         const result = results[strategy.name];
 
         const isPositive = testCase.expectedDocumentTitles.length > 0;
