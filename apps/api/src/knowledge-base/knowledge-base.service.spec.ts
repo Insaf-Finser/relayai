@@ -1,7 +1,7 @@
-
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException } from '@nestjs/common';
 
+import { KnowledgeProcessingQueue } from './knowledge-processing.queue.js';
 import { KnowledgeBaseService } from './knowledge-base.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AiService } from '../ai/ai.service.js';
@@ -19,6 +19,9 @@ describe('KnowledgeBaseService', () => {
   const mockPrisma = {
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
+    knowledgeDocument: {
+      update: vi.fn(),
+    },
   };
 
   const mockAiService = {
@@ -26,8 +29,16 @@ describe('KnowledgeBaseService', () => {
     generateKnowledgeAnswer: vi.fn(),
   };
 
+  const mockKnowledgeProcessingQueue = {
+    addDocumentProcessingJob: vi.fn(),
+  };
+
   beforeEach(async () => {
     vi.clearAllMocks();
+
+    mockKnowledgeProcessingQueue.addDocumentProcessingJob.mockResolvedValue(
+      undefined,
+    );
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -39,6 +50,10 @@ describe('KnowledgeBaseService', () => {
         {
           provide: AiService,
           useValue: mockAiService,
+        },
+        {
+          provide: KnowledgeProcessingQueue,
+          useValue: mockKnowledgeProcessingQueue,
         },
       ],
     }).compile();
@@ -101,19 +116,8 @@ describe('KnowledgeBaseService', () => {
       expect(mockPrisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('should not create a document when embedding generation fails', async () => {
-      mockAiService.generateEmbedding.mockRejectedValue(
-        new Error('Embedding generation failed'),
-      );
 
-      await expect(
-        service.upload(createTextFile(), 'agent-1', 'AGENT'),
-      ).rejects.toThrow('Embedding generation failed');
-
-      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-    });
-
-    it('should create a document and store its chunk embedding', async () => {
+    it('should create a pending document and enqueue processing', async () => {
       const file = createTextFile();
 
       const createdDocument = {
@@ -123,6 +127,7 @@ describe('KnowledgeBaseService', () => {
         mimeType: file.mimetype,
         sizeBytes: file.size,
         createdAt: new Date(),
+        processingStatus: 'PENDING',
         chunks: [
           {
             id: 'chunk-1',
@@ -132,14 +137,9 @@ describe('KnowledgeBaseService', () => {
         ],
       };
 
-      mockAiService.generateEmbedding.mockResolvedValue(
-        Array(768).fill(0.1),
-      );
-
       mockTransactionClient.knowledgeDocument.create.mockResolvedValue(
         createdDocument,
       );
-      mockTransactionClient.$executeRaw.mockResolvedValue(1);
 
       mockPrisma.$transaction.mockImplementation(
         async (
@@ -152,19 +152,81 @@ describe('KnowledgeBaseService', () => {
       const result = await service.upload(file, 'agent-1', 'AGENT');
 
       expect(result).toEqual(createdDocument);
-      expect(mockAiService.generateEmbedding).toHaveBeenCalledTimes(1);
+
       expect(
         mockTransactionClient.knowledgeDocument.create,
       ).toHaveBeenCalledTimes(1);
-      expect(mockTransactionClient.$executeRaw).toHaveBeenCalledTimes(1);
+
+      expect(
+        mockTransactionClient.knowledgeDocument.create,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            processingStatus: 'PENDING',
+          }),
+        }),
+      );
+
+      expect(
+        mockKnowledgeProcessingQueue.addDocumentProcessingJob,
+      ).toHaveBeenCalledWith('document-1');
+
+      expect(mockAiService.generateEmbedding).not.toHaveBeenCalled();
+      expect(mockTransactionClient.$executeRaw).not.toHaveBeenCalled();
       expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
     });
 
-    it('should propagate transaction failures', async () => {
-      mockAiService.generateEmbedding.mockResolvedValue(
-        Array(768).fill(0.1),
+    it('should mark the document failed when queue submission fails', async () => {
+      const file = createTextFile();
+
+      const createdDocument = {
+        id: 'document-2',
+        title: 'support-guide',
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+        sizeBytes: file.size,
+        createdAt: new Date(),
+        processingStatus: 'PENDING',
+        chunks: [],
+      };
+
+      mockTransactionClient.knowledgeDocument.create.mockResolvedValue(
+        createdDocument,
       );
 
+      mockPrisma.$transaction.mockImplementation(
+        async (
+          callback: (
+            tx: typeof mockTransactionClient,
+          ) => Promise<unknown>,
+        ) => callback(mockTransactionClient),
+      );
+
+      mockKnowledgeProcessingQueue.addDocumentProcessingJob.mockRejectedValue(
+        new Error('Redis unavailable'),
+      );
+
+      mockPrisma.knowledgeDocument.update.mockResolvedValue({
+        ...createdDocument,
+        processingStatus: 'FAILED',
+      });
+
+      await expect(
+        service.upload(file, 'agent-1', 'AGENT'),
+      ).rejects.toThrow(
+        'Document was saved but could not be queued for processing.',
+      );
+
+      expect(mockPrisma.knowledgeDocument.update).toHaveBeenCalledWith({
+        where: { id: 'document-2' },
+        data: {
+          processingStatus: 'FAILED',
+          processingError: 'Unable to queue document processing.',
+        },
+      });
+    });
+
+    it('should propagate transaction failures without enqueueing a job', async () => {
       mockPrisma.$transaction.mockRejectedValue(
         new Error('Database transaction failed'),
       );
@@ -174,7 +236,44 @@ describe('KnowledgeBaseService', () => {
       ).rejects.toThrow('Database transaction failed');
 
       expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+
+      expect(
+        mockKnowledgeProcessingQueue.addDocumentProcessingJob,
+      ).not.toHaveBeenCalled();
     });
+
+    it('should not generate embeddings during upload', async () => {
+      const file = createTextFile();
+
+      const createdDocument = {
+        id: 'document-3',
+        title: 'support-guide',
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+        sizeBytes: file.size,
+        createdAt: new Date(),
+        processingStatus: 'PENDING',
+        chunks: [],
+      };
+
+      mockTransactionClient.knowledgeDocument.create.mockResolvedValue(
+        createdDocument,
+      );
+
+      mockPrisma.$transaction.mockImplementation(
+        async (
+          callback: (
+            tx: typeof mockTransactionClient,
+          ) => Promise<unknown>,
+        ) => callback(mockTransactionClient),
+      );
+
+      await service.upload(file, 'agent-1', 'AGENT');
+
+      expect(mockAiService.generateEmbedding).not.toHaveBeenCalled();
+      expect(mockTransactionClient.$executeRaw).not.toHaveBeenCalled();
+    });
+
   });
   describe('search', () => {
     it('should generate an embedding and return matching chunks for an agent', async () => {

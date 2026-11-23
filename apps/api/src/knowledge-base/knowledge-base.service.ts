@@ -2,13 +2,16 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 
 import { PDFParse } from 'pdf-parse';
 import type { Express } from 'express';
 import { chunkText } from './document-chunker.js';
 import { AiService } from '../ai/ai.service.js';
+import { KnowledgeProcessingQueue } from './knowledge-processing.queue.js';
 
 
 
@@ -17,9 +20,10 @@ import { PrismaService } from '../prisma/prisma.service.js';
 @Injectable()
 export class KnowledgeBaseService {
   constructor(
-  private readonly prisma: PrismaService,
-  private readonly aiService: AiService,
-) {}
+    private readonly prisma: PrismaService,
+    private readonly aiService: AiService,
+    @Optional() private readonly processingQueue?: KnowledgeProcessingQueue,
+  ) {}
 
   private checkStaffRole(role: string) {
     if (role !== 'AGENT' && role !== 'ADMIN') {
@@ -59,6 +63,7 @@ export class KnowledgeBaseService {
       INNER JOIN "KnowledgeDocument" kd
         ON kd."id" = kc."documentId"
       WHERE kc."embedding" IS NOT NULL
+        AND kd."processingStatus" = 'COMPLETED'
         AND (
           ${maxDistance}::float IS NULL
           OR kc."embedding" <=> ${vector}::vector <= ${maxDistance}
@@ -91,6 +96,8 @@ export class KnowledgeBaseService {
         mimeType: true,
         sizeBytes: true,
         createdAt: true,
+        processingStatus: true,
+        processingError: true,
         uploadedBy: {
           select: {
             id: true,
@@ -189,15 +196,9 @@ export class KnowledgeBaseService {
     const title = file.originalname.replace(/\.[^/.]+$/, '');
 
     const chunks = chunkText(extractedText);
-    const embeddings: number[][] = [];
 
-    for (const chunk of chunks) {
-      const embedding = await this.aiService.generateEmbedding(chunk);
-      embeddings.push(embedding);
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      const document = await tx.knowledgeDocument.create({
+    const document = await this.prisma.$transaction(async (tx) => {
+      return tx.knowledgeDocument.create({
         data: {
           title,
           originalName: file.originalname,
@@ -205,7 +206,7 @@ export class KnowledgeBaseService {
           sizeBytes: file.size,
           extractedText,
           uploadedById,
-
+          processingStatus: 'PENDING',
           chunks: {
             create: chunks.map((content, chunkIndex) => ({
               chunkIndex,
@@ -221,6 +222,7 @@ export class KnowledgeBaseService {
           mimeType: true,
           sizeBytes: true,
           createdAt: true,
+          processingStatus: true,
           chunks: {
             select: {
               id: true,
@@ -233,23 +235,34 @@ export class KnowledgeBaseService {
           },
         },
       });
+    });
 
-      for (let index = 0; index < document.chunks.length; index++) {
-        const embedding = embeddings[index];
-        const vector = `[${embedding.join(',')}]`;
-        const chunkId = document.chunks[index].id;
-
-        await tx.$executeRaw`
-          UPDATE "KnowledgeChunk"
-          SET "embedding" = ${vector}::vector
-          WHERE "id" = ${chunkId}
-        `;
+    try {
+      if (!this.processingQueue) {
+        throw new Error('Knowledge processing queue is unavailable.');
       }
 
-      return document;
-    });
-  }
+      await this.processingQueue.addDocumentProcessingJob(document.id);
+    } catch {
+      try {
+        await this.prisma.knowledgeDocument.update({
+          where: { id: document.id },
+          data: {
+            processingStatus: 'FAILED',
+            processingError: 'Unable to queue document processing.',
+          },
+        });
+      } catch {
+        // Preserve the original queue failure.
+      }
 
+      throw new InternalServerErrorException(
+        'Document was saved but could not be queued for processing.',
+      );
+    }
+
+    return document;
+  }
 
   async search(
     query: string,
