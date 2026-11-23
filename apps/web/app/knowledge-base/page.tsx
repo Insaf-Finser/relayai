@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import {
   useCallback,
@@ -19,6 +19,8 @@ type KnowledgeDocument = {
   mimeType: string;
   sizeBytes: number;
   createdAt: string;
+  processingStatus: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+  processingError: string | null;
   uploadedBy: {
     id: string;
     name: string;
@@ -64,6 +66,20 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
+const PROCESSING_STATUS_LABELS = {
+  PENDING: "Queued",
+  PROCESSING: "Processing",
+  COMPLETED: "Ready",
+  FAILED: "Failed",
+} as const;
+
+const PROCESSING_STATUS_STYLES = {
+  PENDING: "bg-amber-50 text-amber-700",
+  PROCESSING: "bg-blue-50 text-blue-700",
+  COMPLETED: "bg-green-50 text-green-700",
+  FAILED: "bg-red-50 text-red-700",
+} as const;
+
 export default function KnowledgeBasePage() {
   const router = useRouter();
   const { token, user } = useAuth();
@@ -90,10 +106,10 @@ export default function KnowledgeBasePage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const loadDocuments = useCallback(async () => {
+  const loadDocuments = useCallback(async (showLoading = true) => {
     if (!token) return;
 
-    setLoading(true);
+    if (showLoading) setLoading(true);
     setError(null);
 
     try {
@@ -109,9 +125,25 @@ export default function KnowledgeBasePage() {
           : "Unable to load knowledge documents.",
       );
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   }, [token]);
+
+  useEffect(() => {
+    const hasActiveDocuments = documents.some(
+      (document) =>
+        document.processingStatus === "PENDING" ||
+        document.processingStatus === "PROCESSING",
+    );
+
+    if (!token || !hasActiveDocuments) return;
+
+    const interval = window.setInterval(() => {
+      void loadDocuments(false);
+    }, 3000);
+
+    return () => window.clearInterval(interval);
+  }, [documents, token, loadDocuments]);
 
   useEffect(() => {
     if (!token || !user) {
@@ -257,7 +289,7 @@ export default function KnowledgeBasePage() {
       }
 
       await loadDocuments();
-      setSuccess("Document uploaded and processed successfully.");
+      setSuccess("Document uploaded and queued for processing.");
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to upload the document.",
@@ -576,6 +608,23 @@ export default function KnowledgeBasePage() {
                       Uploaded by {document.uploadedBy.name} ·{" "}
                       {formatDate(document.createdAt)}
                     </p>
+
+                    <div className="mt-2">
+                      <span
+                        className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
+                          PROCESSING_STATUS_STYLES[document.processingStatus]
+                        }`}
+                      >
+                        {PROCESSING_STATUS_LABELS[document.processingStatus]}
+                      </span>
+                    </div>
+
+                    {document.processingStatus === "FAILED" &&
+                      document.processingError && (
+                        <p className="mt-2 text-sm text-red-600">
+                          Processing failed: {document.processingError}
+                        </p>
+                      )}
                   </div>
 
                   <button
