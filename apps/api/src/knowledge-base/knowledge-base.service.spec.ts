@@ -9,8 +9,16 @@ import { AiService } from '../ai/ai.service.js';
 describe('KnowledgeBaseService', () => {
   let service: KnowledgeBaseService;
 
+  const mockTransactionClient = {
+    knowledgeDocument: {
+      create: vi.fn(),
+    },
+    $executeRaw: vi.fn(),
+  };
+
   const mockPrisma = {
     $queryRaw: vi.fn(),
+    $transaction: vi.fn(),
   };
 
   const mockAiService = {
@@ -42,6 +50,132 @@ describe('KnowledgeBaseService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('upload', () => {
+    const createTextFile = (
+      filename = 'support-guide.txt',
+      content = 'Customers can contact support by creating a ticket.',
+    ) =>
+      ({
+        originalname: filename,
+        mimetype: 'text/plain',
+        size: Buffer.byteLength(content),
+        buffer: Buffer.from(content),
+      }) as Express.Multer.File;
+
+    it('should reject customer uploads', async () => {
+      await expect(
+        service.upload(createTextFile(), 'customer-1', 'CUSTOMER'),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(mockAiService.generateEmbedding).not.toHaveBeenCalled();
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('should reject unsupported file types', async () => {
+      await expect(
+        service.upload(createTextFile('guide.docx'), 'agent-1', 'AGENT'),
+      ).rejects.toThrow('Only PDF and TXT files are supported.');
+
+      expect(mockAiService.generateEmbedding).not.toHaveBeenCalled();
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('should reject empty text files', async () => {
+      await expect(
+        service.upload(createTextFile('empty.txt', '   '), 'agent-1', 'AGENT'),
+      ).rejects.toThrow('The uploaded document contains no extractable text.');
+
+      expect(mockAiService.generateEmbedding).not.toHaveBeenCalled();
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('should reject invalid binary text files', async () => {
+      const file = createTextFile('invalid.txt', 'invalid');
+      file.buffer = Buffer.from([0x41, 0x00, 0x42]);
+
+      await expect(
+        service.upload(file, 'agent-1', 'AGENT'),
+      ).rejects.toThrow('Invalid text file.');
+
+      expect(mockAiService.generateEmbedding).not.toHaveBeenCalled();
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('should not create a document when embedding generation fails', async () => {
+      mockAiService.generateEmbedding.mockRejectedValue(
+        new Error('Embedding generation failed'),
+      );
+
+      await expect(
+        service.upload(createTextFile(), 'agent-1', 'AGENT'),
+      ).rejects.toThrow('Embedding generation failed');
+
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('should create a document and store its chunk embedding', async () => {
+      const file = createTextFile();
+
+      const createdDocument = {
+        id: 'document-1',
+        title: 'support-guide',
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+        sizeBytes: file.size,
+        createdAt: new Date(),
+        chunks: [
+          {
+            id: 'chunk-1',
+            chunkIndex: 0,
+            charCount: file.buffer.toString('utf-8').length,
+          },
+        ],
+      };
+
+      mockAiService.generateEmbedding.mockResolvedValue(
+        Array(768).fill(0.1),
+      );
+
+      mockTransactionClient.knowledgeDocument.create.mockResolvedValue(
+        createdDocument,
+      );
+      mockTransactionClient.$executeRaw.mockResolvedValue(1);
+
+      mockPrisma.$transaction.mockImplementation(
+        async (
+          callback: (
+            tx: typeof mockTransactionClient,
+          ) => Promise<unknown>,
+        ) => callback(mockTransactionClient),
+      );
+
+      const result = await service.upload(file, 'agent-1', 'AGENT');
+
+      expect(result).toEqual(createdDocument);
+      expect(mockAiService.generateEmbedding).toHaveBeenCalledTimes(1);
+      expect(
+        mockTransactionClient.knowledgeDocument.create,
+      ).toHaveBeenCalledTimes(1);
+      expect(mockTransactionClient.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('should propagate transaction failures', async () => {
+      mockAiService.generateEmbedding.mockResolvedValue(
+        Array(768).fill(0.1),
+      );
+
+      mockPrisma.$transaction.mockRejectedValue(
+        new Error('Database transaction failed'),
+      );
+
+      await expect(
+        service.upload(createTextFile(), 'agent-1', 'AGENT'),
+      ).rejects.toThrow('Database transaction failed');
+
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+  });
   describe('search', () => {
     it('should generate an embedding and return matching chunks for an agent', async () => {
       const embedding = Array(768).fill(0.1);
