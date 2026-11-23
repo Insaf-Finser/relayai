@@ -26,6 +26,13 @@ enum TicketStatus {
   RESOLVED
 }
 
+enum KnowledgeDocumentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 model Ticket {
   id          String       @id @default(cuid())
   subject     String
@@ -125,13 +132,15 @@ model MessageRead {
 }
 
 model KnowledgeDocument {
-  id            String           @id @default(cuid())
-  title         String
-  originalName  String
-  mimeType      String
-  sizeBytes     Int
-  extractedText String           @db.Text
-  chunks        KnowledgeChunk[]
+  id               String                  @id @default(cuid())
+  title            String
+  originalName     String
+  mimeType         String
+  sizeBytes        Int
+  extractedText    String                  @db.Text
+  processingStatus KnowledgeDocumentStatus @default(COMPLETED)
+  processingError  String?                 @db.Text
+  chunks           KnowledgeChunk[]
 
   uploadedById String
   uploadedBy   User   @relation("KnowledgeDocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
