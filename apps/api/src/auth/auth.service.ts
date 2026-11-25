@@ -47,6 +47,24 @@ export class AuthService {
         }
     }
 
+    async getCurrentUser(userId: string) {
+        const user = await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+            },
+        });
+
+        if (!user) {
+            throw new UnauthorizedException("Invalid or expired session");
+        }
+
+        return user;
+    }
+
     async login(dto:LoginDto){
         const user =await this.prisma.user.findUnique({
             where:{email:dto.email.trim().toLowerCase()},

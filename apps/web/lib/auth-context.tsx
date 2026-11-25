@@ -3,6 +3,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useState,
   type ReactNode,
 } from "react";
@@ -25,6 +26,7 @@ type LoginResponse = {
 type AuthContextValue = {
   token: string | null;
   user: AuthUser | null;
+  isAuthLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
 };
@@ -34,6 +36,46 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function restoreSession() {
+      try {
+        const savedToken = sessionStorage.getItem("relayai_access_token");
+
+        if (!savedToken) return;
+
+        const currentUser = await api<AuthUser>("/auth/me", {
+          method: "GET",
+          token: savedToken,
+        });
+
+        if (cancelled) return;
+
+        setToken(savedToken);
+        setUser(currentUser);
+      } catch {
+        sessionStorage.removeItem("relayai_access_token");
+
+        if (!cancelled) {
+          setToken(null);
+          setUser(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsAuthLoading(false);
+        }
+      }
+    }
+
+    void restoreSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function login(email: string, password: string) {
     const result = await api<LoginResponse>("/auth/login", {
@@ -46,6 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     setToken(result.accessToken);
     setUser(result.user);
+
+    sessionStorage.setItem("relayai_access_token", result.accessToken);
   }
 
   function logout() {
@@ -54,7 +98,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ token, user, login, logout }}>
+    <AuthContext.Provider
+      value={{ token, user, isAuthLoading, login, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

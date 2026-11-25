@@ -82,7 +82,7 @@ const PROCESSING_STATUS_STYLES = {
 
 export default function KnowledgeBasePage() {
   const router = useRouter();
-  const { token, user } = useAuth();
+  const { token, user, isAuthLoading } = useAuth();
 
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -146,19 +146,21 @@ export default function KnowledgeBasePage() {
   }, [documents, token, loadDocuments]);
 
   useEffect(() => {
+    if (isAuthLoading) return;
+
     if (!token || !user) {
-      router.replace("/login");
-      return;
+        router.replace("/login");
+        return;
     }
 
     if (user.role !== "AGENT" && user.role !== "ADMIN") {
-      router.replace("/dashboard");
-      return;
+        router.replace("/dashboard");
+        return;
     }
 
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadDocuments();
-  }, [token, user, router, loadDocuments]);
+    }, [isAuthLoading, token, user, router, loadDocuments]);
 
   function handleFileChange(file: File | null) {
     setError(null);
