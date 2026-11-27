@@ -1,26 +1,173 @@
+
 @import "tailwindcss";
 
+/* =========================================================
+   RELAYAI — THE RELAY SYSTEM
+   Design foundation v2
+   ========================================================= */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+
+  /* Surfaces */
+  --paper: #F4F3EF;
+  --surface: #FFFFFF;
+  --surface-elevated: #FFFFFF;
+
+  /* Text */
+  --ink: #14181F;
+  --text-muted: #5B6472;
+  --text-subtle: #7A8290;
+
+  /* Structure */
+  --line: #E1DFD7;
+
+  /* Semantic colors */
+  --ai: #5B4AE0;
+  --live: #1F9E7A;
+  --warning: #B26A00;
+  --danger: #C23B3B;
+  --accent: #C6F24E;
+
+  /* Shape */
+  --radius-control: 7px;
+  --radius-panel: 11px;
+
+  /* Layout */
+  --content-width: 1280px;
+
+  /* Motion */
+  --motion-fast: 140ms;
+  --motion-standard: 200ms;
+  --motion-slow: 260ms;
+}
+
+/* Optional dark theme.
+   Apply the .dark class to the document when dark mode is implemented. */
+
+.dark {
+  color-scheme: dark;
+
+  --paper: #14181F;
+  --surface: #1C222D;
+  --surface-elevated: #252D3B;
+
+  --ink: #F4F3EF;
+  --text-muted: #9AA3B2;
+  --text-subtle: #7A8495;
+
+  --line: #2E3646;
+
+  --ai: #9C90FF;
+  --live: #3DD6AA;
+  --warning: #F0B454;
+  --danger: #FF7B7B;
+  --accent: #C6F24E;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+
+  --color-ink: var(--ink);
+  --color-text-muted: var(--text-muted);
+  --color-text-subtle: var(--text-subtle);
+
+  --color-line: var(--line);
+
+  --color-ai: var(--ai);
+  --color-live: var(--live);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-accent: var(--accent);
+
   --font-sans: var(--font-geist-sans);
+  --font-display: var(--font-space-grotesk);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* =========================================================
+   BASE
+   ========================================================= */
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+  scroll-behavior: auto;
+  background: var(--paper);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  min-height: 100vh;
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-geist-sans), sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+  font-feature-settings: "ss01" on;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+::selection {
+  color: var(--ink);
+  background: var(--accent);
+}
+
+/* Accessible keyboard focus */
+
+:focus-visible {
+  outline: 2px solid var(--ai);
+  outline-offset: 3px;
+}
+
+/* Display typography */
+
+.font-display {
+  font-family: var(--font-space-grotesk), sans-serif;
+  letter-spacing: -0.045em;
+}
+
+/* Consistent interactive transitions */
+
+.interactive {
+  transition:
+    color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    transform var(--motion-fast) ease,
+    opacity var(--motion-fast) ease;
+}
+
+/* Avoid unwanted motion for users who request reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

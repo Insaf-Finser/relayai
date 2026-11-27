@@ -1,7 +1,8 @@
 export type ConversationStatus =
   | "OPEN"
   | "IN_PROGRESS"
-  | "RESOLVED";
+  | "RESOLVED"
+  | "REJECTED";
 
 export type Conversation = {
   id: string;
@@ -36,6 +37,7 @@ export type Message = {
 };
 
 export type ConversationDetail = Conversation & {
+  description: string;
   messages: Message[];
   reopenRequestedAt: string | null;
   reopenRequestMessage: string | null;
@@ -44,6 +46,9 @@ export type ConversationDetail = Conversation & {
     name: string;
     email?: string;
   } | null;
+  rejectionReason: string | null;
+  rejectedById: string | null;
+  rejectedAt: string | null;
 };
 
 export type ReplySuggestions = {
