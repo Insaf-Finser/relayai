@@ -93,9 +93,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   function logout() {
-    setToken(null);
-    setUser(null);
-  }
+  sessionStorage.removeItem("relayai_access_token");
+  setToken(null);
+  setUser(null);
+}
 
   return (
     <AuthContext.Provider

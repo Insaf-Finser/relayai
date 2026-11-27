@@ -24,6 +24,27 @@ type ConversationClientProps = {
   conversationId: string;
 };
 
+type KnowledgeSearchResult = {
+  id: string;
+  content: string;
+  chunkIndex: number;
+  documentId: string;
+  documentTitle: string;
+  originalName: string;
+  distance: number;
+};
+
+type KnowledgeAnswerResult = {
+  question: string;
+  answer: string;
+  sources: {
+    documentId: string;
+    documentTitle: string;
+    chunkId: string;
+    distance: number;
+  }[];
+};
+
 function formatMessageTime(value: string) {
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
@@ -91,6 +112,7 @@ export default function ConversationClient({
   const [requestingReopen, setRequestingReopen] = useState(false);
   const [reopenError, setReopenError] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiAnnouncement, setAiAnnouncement] = useState("");
   const [aiError, setAiError] = useState("");
   const [replySuggestions, setReplySuggestions] =
     useState<ReplySuggestions | null>(null);
@@ -98,6 +120,27 @@ export default function ConversationClient({
   const [selectedSuggestion, setSelectedSuggestion] = useState<
     "direct" | "clarifying" | "empathetic" | null
   >(null);
+
+    // Conversation assistant: summary and contextual knowledge
+  const [summary, setSummary] = useState("");
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState("");
+
+  const [knowledgeQuery, setKnowledgeQuery] = useState("");
+  const [knowledgeResults, setKnowledgeResults] = useState<
+    KnowledgeSearchResult[]
+  >([]);
+  const [knowledgeLoading, setKnowledgeLoading] = useState(false);
+  const [knowledgeError, setKnowledgeError] = useState("");
+  const [knowledgeSearched, setKnowledgeSearched] = useState(false);
+
+  const [knowledgeQuestion, setKnowledgeQuestion] = useState("");
+  const [knowledgeAnswer, setKnowledgeAnswer] =
+    useState<KnowledgeAnswerResult | null>(null);
+  const [knowledgeAskLoading, setKnowledgeAskLoading] = useState(false);
+  const [knowledgeAskError, setKnowledgeAskError] = useState("");
+
+  const [assistantExpanded, setAssistantExpanded] = useState(false);
 
     // Conversation switcher data
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -257,6 +300,23 @@ export default function ConversationClient({
 
     // Reset chat state before loading, so initial scrolling runs again.
     setConversation(null);
+        // Clear assistant results belonging to the previous conversation.
+    setSummary("");
+    setSummaryError("");
+    setSummaryLoading(false);
+
+    setKnowledgeQuery("");
+    setKnowledgeResults([]);
+    setKnowledgeError("");
+    setKnowledgeLoading(false);
+    setKnowledgeSearched(false);
+
+    setKnowledgeQuestion("");
+    setKnowledgeAnswer(null);
+    setKnowledgeAskError("");
+    setKnowledgeAskLoading(false);
+
+    setAssistantExpanded(false);
     lastScrolledConversationRef.current = null;
     isNearBottomRef.current = true;
     setHasNewMessages(false);
@@ -471,6 +531,7 @@ const handleMessagesScroll = () => {
     if (!conversation) return;
 
     setAiLoading(true);
+    setAiAnnouncement("Generating first reply.");
     setAiError("");
     setReplySuggestions(null);
     setSelectedSuggestion(null);
@@ -490,12 +551,14 @@ const handleMessagesScroll = () => {
       );
 
       setContent(draft);
+      setAiAnnouncement("First reply generated and added to the message composer. Review it before sending.");
     } catch (err) {
       setAiError(
         err instanceof Error
           ? err.message
           : "Unable to generate the first reply.",
       );
+      setAiAnnouncement("");
     } finally {
       setAiLoading(false);
     }
@@ -507,6 +570,7 @@ const handleMessagesScroll = () => {
     if (!conversation) return;
 
     setAiLoading(true);
+    setAiAnnouncement("Generating reply suggestions.");
     setAiError("");
     setReplySuggestions(null);
     setSelectedSuggestion(null);
@@ -525,14 +589,104 @@ const handleMessagesScroll = () => {
       );
 
       setReplySuggestions(suggestions);
+      setAiAnnouncement("Reply suggestions are ready.");
     } catch (err) {
       setAiError(
         err instanceof Error
           ? err.message
           : "Unable to generate reply suggestions.",
       );
+      setAiAnnouncement("");
     } finally {
       setAiLoading(false);
+    }
+  };
+
+    const handleGenerateSummary = async () => {
+    if (!token || !conversation || summaryLoading) return;
+
+    setSummaryLoading(true);
+    setSummaryError("");
+
+    try {
+      const result = await api<string>(
+        `/conversations/${encodeURIComponent(conversation.id)}/summary`,
+        {
+          method: "POST",
+          token,
+        },
+      );
+
+      setSummary(result);
+    } catch (err) {
+      setSummaryError(
+        err instanceof Error ? err.message : "Could not generate the summary.",
+      );
+    } finally {
+      setSummaryLoading(false);
+    }
+  };
+
+    const handleSearchKnowledge = async (query = knowledgeQuery) => {
+    const trimmedQuery = query.trim().slice(0, 2000);
+
+    if (!token || !trimmedQuery || knowledgeLoading) return;
+
+    setKnowledgeQuery(trimmedQuery);
+    setKnowledgeLoading(true);
+    setKnowledgeError("");
+    setKnowledgeResults([]);
+    setKnowledgeSearched(false);
+
+    try {
+      const results = await api<KnowledgeSearchResult[]>(
+        "/knowledge-base/search",
+        {
+          method: "POST",
+          token,
+          body: { query: trimmedQuery },
+        },
+      );
+
+      setKnowledgeResults(results);
+      setKnowledgeSearched(true);
+    } catch (err) {
+      setKnowledgeError(
+        err instanceof Error
+          ? err.message
+          : "Could not search the knowledge base.",
+      );
+    } finally {
+      setKnowledgeLoading(false);
+    }
+  };
+
+  const handleAskKnowledge = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    if (!token || !knowledgeQuestion.trim() || knowledgeAskLoading) return;
+
+    setKnowledgeAskLoading(true);
+    setKnowledgeAskError("");
+    setKnowledgeAnswer(null);
+
+    try {
+      const result = await api<KnowledgeAnswerResult>(
+        "/knowledge-base/ask",
+        {
+          method: "POST",
+          token,
+          body: { question: knowledgeQuestion.trim() },
+        },
+      );
+
+      setKnowledgeAnswer(result);
+    } catch (err) {
+      setKnowledgeAskError(
+        err instanceof Error ? err.message : "Could not answer that question.",
+      );
+    } finally {
+      setKnowledgeAskLoading(false);
     }
   };
 
@@ -731,6 +885,12 @@ const handleMessagesScroll = () => {
 
   return (
     <main className="h-dvh overflow-hidden bg-paper p-3 sm:p-5">
+      <a
+        href="#conversation-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-surface focus:px-4 focus:py-3 focus:font-medium focus:text-ink focus:shadow-lg"
+      >
+        Skip to conversation content
+      </a>
       <div className="mx-auto flex h-full w-full max-w-[1600px] flex-col">
         <header className="mb-3 flex shrink-0 items-center justify-between gap-3 px-1">
           <div className="flex items-center gap-4">
@@ -792,7 +952,11 @@ const handleMessagesScroll = () => {
         )}
 
         {mobileInboxVisible && (
-          <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface lg:hidden">
+          <section
+            id="conversation-content"
+            tabIndex={-1}
+            className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface outline-none lg:hidden"
+          >
             <div className="border-b border-line p-5">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-subtle">
                 Workspace
@@ -916,7 +1080,11 @@ const handleMessagesScroll = () => {
         )}
 
         {!mobileInboxVisible && (
-          <div className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] shadow-sm">
+          <div
+            id="conversation-content"
+            tabIndex={-1}
+            className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] shadow-sm outline-none"
+          >
             {/* Desktop inbox rail */}
             <aside className="hidden w-[320px] shrink-0 flex-col border-r border-[var(--line)] lg:flex">
               <div className="border-b border-[var(--line)] p-4">
@@ -1053,11 +1221,31 @@ const handleMessagesScroll = () => {
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 
                 {!loading && !error && conversation && (
-                  <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
-                    <header className="shrink-0 border-b border-line bg-surface px-5 py-4 sm:px-6">
-                      <h1 className="wrap-break-word text-xl font-semibold text-ink">
-                        {conversation.subject}
-                      </h1>
+                  <section className={`flex min-h-0 flex-1 flex-col overflow-hidden bg-surface ${
+  user.role !== "CUSTOMER"
+    ? assistantExpanded
+      ? "lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(280px,min(400px,38%))] lg:grid-rows-[auto_minmax(0,1fr)_auto]"
+      : "lg:grid lg:grid-cols-[minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)_auto]"
+    : ""
+}`}>
+                    <header className="shrink-0 border-b border-line bg-surface px-5 py-4 sm:px-6 lg:col-start-1 lg:row-start-1">
+                      <div className="flex items-start justify-between gap-3">
+                        <h1 className="min-w-0 wrap-break-word text-xl font-semibold text-ink">
+                          {conversation.subject}
+                        </h1>
+
+                        {user.role !== "CUSTOMER" && !assistantExpanded && (
+                          <button
+                            type="button"
+                            onClick={() => setAssistantExpanded(true)}
+                            aria-label="Open AI assistant"
+                            title="Open AI assistant"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-lg text-[var(--ai)] transition-colors hover:border-[var(--ai)] hover:bg-[var(--ai)]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai)]"
+                          >
+                            ✦
+                          </button>
+                        )}
+                      </div>
 
                       <div
                         className="mt-2 flex flex-wrap items-center gap-2 text-xs"
@@ -1267,12 +1455,287 @@ const handleMessagesScroll = () => {
 
                     </header>
 
+
+                    {user.role !== "CUSTOMER" && assistantExpanded && (
+                      <section className="flex shrink-0 flex-col border-b border-line bg-paper lg:col-start-2 lg:row-start-1 lg:row-span-3 lg:min-h-0 lg:overflow-hidden lg:border-b-0 lg:border-l">
+                        <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-4 py-4">
+  <div className="flex min-w-0 items-center gap-3">
+    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ai)]/10 text-lg text-[var(--ai)]">
+      ✦
+    </div>
+
+    <div className="min-w-0">
+      <p className="text-sm font-semibold text-[var(--ink)]">
+        AI Copilot
+      </p>
+      <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+        Intelligence for this conversation
+      </p>
+    </div>
+  </div>
+
+  <button
+    type="button"
+    onClick={() => setAssistantExpanded(false)}
+    aria-label="Minimize AI assistant"
+    title="Minimize AI assistant"
+    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--surface)] text-sm text-[var(--ink)] transition-colors hover:border-[var(--ai)] hover:bg-[var(--ai)]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai)]"
+  >
+    <span aria-hidden="true">→</span>
+  </button>
+</div>
+
+                        {assistantExpanded && (
+                          <div className="max-h-[42vh] min-h-0 space-y-6 overflow-y-auto bg-[var(--paper)] px-4 py-5 sm:px-5 lg:max-h-none lg:flex-1 lg:px-4 lg:py-5">
+                            {/* Conversation summary */}
+                            <section className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 shadow-sm">
+                              <div className="flex flex-col items-start gap-3">
+                                <div>
+                                  <h2 className="text-sm font-semibold text-[var(--ink)]">
+                                    Conversation summary
+                                  </h2>
+                                  <p className="mt-1 text-xs text-[var(--text-muted)]">
+                                    Get a concise overview of the conversation so far.
+                                  </p>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={
+                                    summaryLoading ||
+                                    (conversation.status !== "OPEN" &&
+                                      conversation.status !== "IN_PROGRESS")
+                                  }
+                                  onClick={() => void handleGenerateSummary()}
+                                  className="w-full rounded-lg bg-[var(--ink)] px-4 py-2.5 text-xs font-semibold text-[var(--surface)] transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  {summaryLoading
+                                    ? "Generating..."
+                                    : summary
+                                      ? "Regenerate summary"
+                                      : "Generate summary"}
+                                </button>
+                              </div>
+
+                              {summaryError && (
+                                <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+                                  {summaryError}
+                                </p>
+                              )}
+
+                              {summary && (
+                                <div
+                                  role="region"
+                                  aria-label="Generated conversation summary"
+                                  tabIndex={0}
+                                  className="mt-3 whitespace-pre-wrap rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3 text-sm leading-relaxed text-[var(--ink)]"
+                                >
+                                  {summary}
+                                </div>
+                              )}
+
+                              {(conversation.status === "RESOLVED" ||
+                                conversation.status === "REJECTED") && (
+                                <p className="mt-2 text-xs text-[var(--text-subtle)]">
+                                  Summary generation is unavailable for closed conversations.
+                                </p>
+                              )}
+                            </section>
+
+
+                            {/* Knowledge search */}
+                            <section className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 shadow-sm">
+                              <h2 className="text-sm font-semibold text-[var(--ink)]">
+                                Relevant knowledge
+                              </h2>
+                              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                                Search internal documentation for information relevant to this case.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleSearchKnowledge(
+                                    `${conversation.subject}\n${conversation.description}`,
+                                  )
+                                }
+                                disabled={knowledgeLoading}
+                                className="mt-4 w-full rounded-lg bg-[var(--ai)] px-4 py-3 text-xs font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                {knowledgeLoading
+                                  ? "Finding relevant knowledge..."
+                                  : "Find relevant knowledge for this conversation"}
+                              </button>
+
+                              <form
+                                className="mt-3 flex min-w-0 flex-col gap-2"
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  void handleSearchKnowledge();
+                                }}
+                              >
+                                <label htmlFor="conversation-knowledge-query" className="sr-only">
+                                  Search knowledge base
+                                </label>
+                                <input
+                                  id="conversation-knowledge-query"
+                                  value={knowledgeQuery}
+                                  onChange={(event) =>
+                                    setKnowledgeQuery(event.target.value)
+                                  }
+                                  maxLength={2000}
+                                  placeholder="Search policies, procedures, and support articles..."
+                                  className="w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-3 text-sm text-[var(--ink)] outline-none placeholder:text-[var(--text-subtle)] transition-colors focus:border-[var(--ai)] focus:ring-2 focus:ring-[var(--ai)]/15"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={
+                                    knowledgeLoading || !knowledgeQuery.trim()
+                                  }
+                                  className="w-full rounded-lg border border-[var(--ai)] px-4 py-3 text-xs font-semibold text-[var(--ai)] transition-colors hover:bg-[var(--ai)]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  {knowledgeLoading ? "Searching..." : "Search"}
+                                </button>
+                              </form>
+
+                              {knowledgeError && (
+                                <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+                                  {knowledgeError}
+                                </p>
+                              )}
+
+                              {knowledgeResults.length > 0 && (
+                              <div
+                                role="region"
+                                aria-label={`Knowledge search results, ${knowledgeResults.length} found`}
+                                tabIndex={0}
+                                className="mt-3 space-y-2"
+                              >
+                                  {knowledgeResults.map((result) => (
+                                    <article
+                                      key={result.id}
+                                      className="min-w-0 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--paper)] p-3"
+                                    >
+                                      <p className="break-words text-xs font-semibold text-[var(--ink)]">
+                                        {result.documentTitle}
+                                      </p>
+                                      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-muted)]">
+                                        {result.content}
+                                      </p>
+                                    </article>
+                                  ))}
+                                </div>
+                              )}
+
+                              {!knowledgeLoading &&
+                                !knowledgeError &&
+                                knowledgeResults.length === 0 &&
+                                knowledgeSearched && (
+                                  <p className="mt-2 text-xs text-[var(--text-subtle)]">
+                                    No matching knowledge chunks found.
+                                  </p>
+                                )}
+                            </section>
+
+
+                            {/* Ask knowledge */}
+                            <section className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 shadow-sm">
+                              <h2 className="text-sm font-semibold text-[var(--ink)]">
+                                Ask the knowledge base
+                              </h2>
+                              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                                Ask a question and review the answer alongside its source documents.
+                              </p>
+
+                              <form
+                                onSubmit={handleAskKnowledge}
+                                className="mt-3 flex flex-col gap-2"
+                              >
+                                <label htmlFor="conversation-knowledge-question" className="sr-only">
+                                  Ask a knowledge question
+                                </label>
+                                <input
+                                  id="conversation-knowledge-question"
+                                  value={knowledgeQuestion}
+                                  onChange={(event) =>
+                                    setKnowledgeQuestion(event.target.value)
+                                  }
+                                  maxLength={2000}
+                                  required
+                                  placeholder="What does our policy say about this issue?"
+                                  className="w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-3 text-sm text-[var(--ink)] outline-none placeholder:text-[var(--text-subtle)] transition-colors focus:border-[var(--ai)] focus:ring-2 focus:ring-[var(--ai)]/15"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={
+                                    knowledgeAskLoading ||
+                                    !knowledgeQuestion.trim()
+                                  }
+                                  className="w-full rounded-lg bg-[var(--ai)] px-4 py-3 text-xs font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  {knowledgeAskLoading ? "Asking..." : "Ask"}
+                                </button>
+                              </form>
+
+                              {knowledgeAskError && (
+                                <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+                                  {knowledgeAskError}
+                                </p>
+                              )}
+
+                              {knowledgeAnswer && (
+                                <div
+                                  role="region"
+                                  aria-label="Knowledge base answer"
+                                  tabIndex={0}
+                                  className="mt-3 min-w-0 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--paper)] p-3"
+                                >
+                                  <p className="break-words whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
+                                    {knowledgeAnswer.answer}
+                                  </p>
+
+                                  {knowledgeAnswer.sources.length > 0 && (
+                                    <div className="mt-4 border-t border-[var(--line)] pt-3">
+                                      <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-subtle)]">
+                                        Sources
+                                      </p>
+                                      <ul className="mt-2 space-y-1">
+                                        {knowledgeAnswer.sources.map((source) => (
+                                          <li
+                                            key={source.chunkId}
+                                            className="text-xs text-[var(--text-muted)]"
+                                          >
+                                            {source.documentTitle}
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </section>
+
+                            <div className="rounded-lg border border-[var(--ai)]/20 bg-[var(--ai)]/5 p-3">
+                              <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                                AI-generated content is an aid for staff review. Verify information before using it in a customer reply.
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </section>
+                    )}
+
+                    <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+                      {aiAnnouncement}
+                    </div>
+
+
                     <div
-                        ref={messagesContainerRef}
-                        onScroll={handleMessagesScroll}
-                        className="relative min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-6"
-                        aria-label="Message history"
-                        aria-live="polite"
+                      ref={messagesContainerRef}
+                      onScroll={handleMessagesScroll}
+                      className="relative min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:col-start-1 lg:row-start-2"
+                      role="log"
+                      aria-label="Conversation messages"
+                      aria-relevant="additions"
                     >
                       {conversation.messages.length === 0 && (
                         <div className="flex min-h-full flex-col items-center justify-center px-6 py-10 text-center">
@@ -1358,7 +1821,6 @@ const handleMessagesScroll = () => {
                                   type="button"
                                   disabled={aiLoading}
                                   aria-expanded={showReplySuggestions}
-                                  aria-controls="ai-reply-suggestions"
                                   onClick={() => {
                                     if (replySuggestions) {
                                       setShowReplySuggestions((current) => !current);
@@ -1418,7 +1880,7 @@ const handleMessagesScroll = () => {
                     {conversation.status === "RESOLVED" &&
                     user.role === "CUSTOMER" ? (
 
-                      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] p-4 sm:px-5 sm:py-4">
+                      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] p-4 sm:px-5 sm:py-4 lg:col-start-1 lg:row-start-3">
                         {conversation.reopenRequestedAt ? (
                           <div className="border-l-2 border-[var(--warning)] pl-3">
                             <p className="text-sm font-semibold text-[var(--warning)]">
@@ -1491,13 +1953,13 @@ const handleMessagesScroll = () => {
                       </div>
 
                     ) : conversation.status === "RESOLVED" ? (
-                      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] px-5 py-4">
+                      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] px-5 py-4 lg:col-start-1 lg:row-start-3">
                         <p className="text-center text-sm text-[var(--text-muted)]">
                           This conversation has been resolved. No new messages can be sent.
                         </p>
                       </div>
                     ) : conversation.status === "REJECTED" ? (
-                      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] px-5 py-4">
+                      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] px-5 py-4 lg:col-start-1 lg:row-start-3">
                         <div className="border-l-2 border-[var(--danger)] pl-3">
                           <p className="text-sm font-semibold text-[var(--danger)]">
                             This conversation was rejected.
@@ -1518,7 +1980,7 @@ const handleMessagesScroll = () => {
 
                       <form
                         onSubmit={handleSendMessage}
-                        className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] p-3 sm:px-5 sm:py-4"
+                        className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] p-3 sm:px-5 sm:py-4 lg:col-start-1 lg:row-start-3"
                       >
                         {showReplySuggestions && replySuggestions && (
                           <div id="ai-reply-suggestions" className="mb-3 flex items-stretch gap-2 overflow-x-auto pb-1">
@@ -1539,7 +2001,7 @@ const handleMessagesScroll = () => {
                                 }}
                                 className={`min-w-40 flex-1 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai)] focus-visible:ring-offset-2 ${
                                   selectedSuggestion === key
-                                    ? "border-ai bg-(--ai)/10"
+                                    ? "border-[var(--ai)] bg-[var(--ai)]/10"
                                     : "border-line bg-[var(--surface)] hover:border-[var(--ai)]/50 hover:bg-[var(--ai)]/5"
                                 }`}
                               >
@@ -1609,7 +2071,7 @@ const handleMessagesScroll = () => {
                       </form>
 
                     ) : (
-                      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] px-5 py-4">
+                      <div className="shrink-0 border-t border-[var(--line)] bg-[var(--surface)] px-5 py-4 lg:col-start-1 lg:row-start-3">
                         {conversation.status === "OPEN" && user.role === "CUSTOMER" ? (
                           <div>
                             <p className="text-sm font-semibold text-[var(--ink)]">

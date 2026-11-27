@@ -41,6 +41,12 @@ export default function WorkspaceShell({
 
   return (
     <main className="min-h-dvh bg-paper text-ink">
+        <a
+  href="#workspace-content"
+  className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-surface focus:px-4 focus:py-3 focus:font-medium focus:text-ink focus:shadow-lg"
+>
+  Skip to main content
+</a>
       <header className="sticky top-0 z-40 border-b border-line bg-surface">
         <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <Link
@@ -103,7 +109,11 @@ export default function WorkspaceShell({
         </div>
       </header>
 
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+      <div
+        id="workspace-content"
+        tabIndex={-1}
+        className="mx-auto max-w-7xl px-4 py-8 outline-none sm:px-6 sm:py-10 lg:px-8"
+        >
         <div className="mb-8">
           <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-text-subtle">
             Workspace
