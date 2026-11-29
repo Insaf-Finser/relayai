@@ -178,7 +178,7 @@ useLayoutEffect(() => {
     <section
       ref={sectionRef}
       id="capabilities"
-      className="mx-auto max-w-[1440px] px-5 py-20 sm:px-8 lg:px-12 lg:py-28"
+      className="mx-auto max-w-360 px-5 py-20 sm:px-8 lg:px-12 lg:py-28"
     >
         <div className="relative">
 
@@ -189,7 +189,7 @@ useLayoutEffect(() => {
         ref={gridRef}
         className="grid gap-12 lg:grid-cols-[0.8fr_1.2fr] lg:gap-8"
         >
-        <div className="space-y-10 lg:space-y-0 lg:pt-[180px]">
+        <div className="space-y-10 lg:space-y-0 lg:pt-45">
           {steps.map((step, index) => (
             <article
               key={step.number}
@@ -217,7 +217,7 @@ useLayoutEffect(() => {
 
               <div className="mt-8 flex items-center gap-2">
                 <span
-                  className={`h-[2px] transition-all duration-300 ${
+                  className={`h-0.5 transition-all duration-300 ${
                     activeStep === index ? "w-14 bg-ai" : "w-8 bg-line"
                   }`}
                 />
@@ -233,7 +233,7 @@ useLayoutEffect(() => {
 
         <div className="hidden lg:block">
           <div className="sticky top-0">
-            <div className="relative z-30 mb-2 -ml-[calc(66.666%_+_2rem)] w-[calc(166.666%_+_2rem)] bg-paper px-5 py-5 sm:px-8 lg:px-12">
+            <div className="relative z-30 mb-2 -ml-[calc(66.666%+2rem)] w-[calc(166.666%+2rem)] bg-paper px-5 py-5 sm:px-8 lg:px-12">
   <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-end py-5">
     <div>
       <p className="text-xs font-semibold uppercase tracking-[0.16em] text-ai">
